@@ -33,9 +33,9 @@ import { RendererJob } from './RendererJob';
  * Forward+ rendering job — the engine's default. Composes the
  * standard pass set on construction:
  *
- *   ClusterLighting → [PreDepth] → HiZ → MotionVector → [GPUCull]
+ *   ClusterLighting → [GPUCull] → [PreDepth] → MotionVector
  *     → Shadow → PointShadow → Reflection → [GI] → Color
- *     → SceneColorPyramid → TransmissionOpaque → [Decal] → [Fluid]
+ *     → SceneColorPyramid → HiZ → TransmissionOpaque → [Decal] → [Fluid]
  *     → SortedTransparent (+ optional WBOIT / DDP transparent path)
  *     → Post → GUI(present)
  *
@@ -67,7 +67,8 @@ export class ForwardRendererJob extends RendererJob {
         }
 
         // Hi-Z depth pyramid for SSR / GPU-cull occlusion / Volumetric
-        // Fog visibility. Always allocated; sample at runtime.
+        // Fog visibility. Always allocated; sample at runtime. It executes
+        // after the opaque scene is drawn (see HiZPass.setup).
         this.graph.add(HiZPass);
 
         // Motion Vector for TAA / motion blur / temporal denoisers.

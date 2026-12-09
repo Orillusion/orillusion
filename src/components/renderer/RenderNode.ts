@@ -536,7 +536,13 @@ export class RenderNode extends ComponentBase {
                     } else {
                         ProfilerUtil.viewCount_indices(view, PassType[passType], lodInfo.indexCount);
                         ProfilerUtil.viewCount_tri(view, PassType[passType], lodInfo.indexCount / 3);
-                        gpu.drawIndexed(renderContext.encoder, lodInfo.indexCount, 1, lodInfo.indexStart, 0, worldMatrix.index);
+                        // Same GPU-culled indirect draw as renderPass2.
+                        const gpuCull = renderContext.gpuCull;
+                        const offset = gpuCull ? gpuCull.getDrawOffset(this, i, view.camera) : -1;
+                        if (offset >= 0)
+                            gpu.drawIndexedIndirect(renderContext.encoder, gpuCull.drawCmdsBuffer.buffer, offset);
+                        else
+                            gpu.drawIndexed(renderContext.encoder, lodInfo.indexCount, 1, lodInfo.indexStart, 0, worldMatrix.index);
                     }
                     ProfilerUtil.viewCount_draw(view, PassType[passType],);
                 }

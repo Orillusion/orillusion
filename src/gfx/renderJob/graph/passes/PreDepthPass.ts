@@ -11,6 +11,7 @@ import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { RenderGraphRenderTarget } from '../RenderGraphRenderTarget';
+import { GPUCullPass } from './GPUCullPass';
 import { buildOpBundles, preInitPassPipelines } from './_helpers';
 
 /**
@@ -100,6 +101,8 @@ export class PreDepthPass extends RenderGraphPass {
         b.write(MAIN_DEPTH_TEXTURE, () => this._rtFrame.depthTexture);
         // _ZBufferTexture: rgba16float side-channel for SSR / SSGI / outline.
         b.write(Z_BUFFER_TEXTURE, () => this.zBufferTexture);
+        // The cull pass has to have written this frame's draw commands.
+        b.dependsOnIfPresent('GPUCullPass');
     }
 
     public execute(ctx: RenderGraphPassContext): void {
@@ -124,7 +127,11 @@ export class PreDepthPass extends RenderGraphPass {
         // first-use compilation.
         preInitPassPipelines(view, this._passType, passState);
 
+        // With `setting.render.gpuCull` the prepass draws from the same
+        // indirect commands as ColorPass, so a culled mesh costs nothing here either.
+        passState.gpuCull = GPUCullPass.systemOf(view);
         this._drawOpaque(view, encoder, layered.opaque, occlusion, passState);
+        passState.gpuCull = null;
 
         this._target.endPass(ctx, opened);
         this._passState = null;

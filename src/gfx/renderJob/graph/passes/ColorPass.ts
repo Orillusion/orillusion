@@ -205,7 +205,7 @@ export class ColorPass extends RenderGraphPass {
      *  {@link GPUCullPass}, else null. Override to return null to keep a
      *  ColorPass variant on direct draws. */
     protected _getGPUCull(view: View3D): GPUCullSystem | null {
-        return view.renderGraph?.getPass<GPUCullPass>('GPUCullPass')?.system ?? null;
+        return GPUCullPass.systemOf(view);
     }
 
     protected _getCluster(view: View3D): ClusterLightingBuffer | undefined {

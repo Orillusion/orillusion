@@ -46,6 +46,9 @@ export class TransmissionOpaquePass extends RenderGraphPass {
         b.useRenderTarget(MAIN_COLOR_RT);
 
         dependOnIfRegistered(b, 'GPUCullPass');
+        // The depth pyramid is taken from the plain opaque scene: this pass
+        // and the transparent ones after it draw surfaces one can see through.
+        b.dependsOnIfPresent('HiZPass');
     }
 
     public execute(ctx: RenderGraphPassContext): void {

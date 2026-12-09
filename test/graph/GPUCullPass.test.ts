@@ -147,14 +147,15 @@ await test('commands follow the scene: moving in / out of view and disabling a r
     expect((await commandsOf(on, 'center'))[0][1]).tobe(1);
 })
 
-await test('ColorPass draws the opaque meshes with drawIndexedIndirect', async () => {
+await test('PreDepthPass and ColorPass draw the opaque meshes with drawIndexedIndirect', async () => {
     const counter = countIndirectDraws(on.engine);
     const from = on.engine.frameCount;
     await settle(on.engine, 5);
     const frames = on.engine.frameCount - from;
     const perFrame = counter.stop() / frames;
-    // One indirect draw per slot per frame (visible or not): 5 boxes + 3 cylinder draws.
-    if (Math.abs(perFrame - 8) > 0.01) throw new Error(`expected 8 indirect draws per frame, got ${perFrame.toFixed(2)}`);
+    // One indirect draw per slot (visible or not: 5 boxes + 3 cylinder draws) in each of the
+    // two passes; the z-prepass is on by default.
+    if (Math.abs(perFrame - 16) > 0.01) throw new Error(`expected 16 indirect draws per frame, got ${perFrame.toFixed(2)}`);
 })
 
 const onGrid = await captureGrid(on.engine, on.view);

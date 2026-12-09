@@ -1,27 +1,32 @@
 import { GUIHelp } from '@orillusion/debug/GUIHelp';
 import { Stats } from '@orillusion/stats'
-import { Engine3D, Scene3D, CameraUtil, HoverCameraController, Object3D, MeshRenderer, LitMaterial, DirectLight, View3D, Color, SphereGeometry, GPUCullPass, SkyRenderer, SolidColorSky } from '@orillusion/core';
+import { BoxGeometry, Engine3D, Scene3D, CameraUtil, HoverCameraController, Object3D, MeshRenderer, LitMaterial, DirectLight, View3D, Color, SphereGeometry, GPUCullPass, SkyRenderer, SolidColorSky } from '@orillusion/core';
 
-// GPU-driven frustum culling benchmark: a large field of high-poly spheres around the
+// GPU-driven culling benchmark: a large field of high-poly spheres around the
 // camera, most of them outside the view. Compare
-//   ?gpuCull=1  (default) GPUCullPass + drawIndexedIndirect, culled meshes cost no vertex work
-//   ?gpuCull=0  every mesh is submitted and clipped by the GPU
+//   ?gpuCull=1    (default) GPUCullPass + drawIndexedIndirect, culled meshes cost no vertex work
+//   ?gpuCull=0    every mesh is submitted and clipped by the GPU
+//   ?occlusion=1  with gpuCull: also cull what the previous frame's depth hides (Hi-Z). Four
+//                 walls are added around the camera, hiding most of what is in view; they are
+//                 also added with ?walls=1 alone, to compare.
 // Other parameters: ?count=20000 (number of spheres), ?segments=48 (sphere tessellation).
 export class Sample_GPUCull {
     scene: Scene3D;
-    info = { gpuCull: '', meshes: 0, visible: 0, triangles: '' };
+    info = { gpuCull: '', occlusion: '', meshes: 0, visible: 0, triangles: '' };
 
     async run() {
         const query = new URLSearchParams((window.parent ?? window).location.search);
         const gpuCull = query.get('gpuCull') !== '0';
         const count = Number(query.get('count') ?? 20000);
         const segments = Number(query.get('segments') ?? 48);
+        const occlusion = gpuCull && query.get('occlusion') === '1';
+        const walls = occlusion || query.get('walls') === '1';
 
         const engine = await Engine3D.init({
             setting: {
                 pick: { enable: false },
                 shadow: { enable: false },
-                render: { gpuCull },
+                render: { gpuCull, gpuCullOcclusion: occlusion },
             },
         });
 
@@ -66,12 +71,32 @@ export class Sample_GPUCull {
             this.scene.addChild(o);
         }
 
+        if (walls) {
+            // A box of four walls with gaps at the corners, a little away from the camera.
+            const wallMaterial = new LitMaterial();
+            wallMaterial.baseColor = new Color(0.75, 0.75, 0.78, 1);
+            wallMaterial.roughness = 0.8; wallMaterial.metallic = 0;
+            const reach = side * spacing / 2;
+            for (let i = 0; i < 4; i++) {
+                const o = new Object3D();
+                const mr = o.addComponent(MeshRenderer);
+                mr.geometry = new BoxGeometry(i % 2 ? 1 : 34, reach * 1.2, i % 2 ? 34 : 1);
+                mr.material = wallMaterial;
+                mr.castShadow = false;
+                o.x = i === 1 ? 21 : i === 3 ? -21 : 0;
+                o.z = i === 0 ? 21 : i === 2 ? -21 : 0;
+                this.scene.addChild(o);
+            }
+        }
+
         this.info.gpuCull = gpuCull ? 'on' : 'off (add ?gpuCull=1)';
+        this.info.occlusion = occlusion ? 'on' : gpuCull ? 'off (add ?occlusion=1)' : 'off';
         this.info.meshes = count;
         this.info.triangles = `${(geometry.subGeometries[0].lodLevels[0].indexCount / 3 * count / 1e6).toFixed(1)} M in the scene`;
         GUIHelp.init();
         GUIHelp.addFolder('GPU cull');
         GUIHelp.add(this.info, 'gpuCull');
+        GUIHelp.add(this.info, 'occlusion');
         GUIHelp.add(this.info, 'meshes');
         GUIHelp.add(this.info, 'triangles');
         if (gpuCull) GUIHelp.add(this.info, 'visible').listen();

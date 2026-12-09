@@ -13,6 +13,7 @@ import { ClusterLightingBuffer } from '../../passRenderer/cluster/ClusterLightin
 import { RenderContext } from '../../passRenderer/RenderContext';
 import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
+import { GPUCullPass } from './GPUCullPass';
 import { buildTrBundles, preInitPassPipelines } from './_helpers';
 
 /**
@@ -273,6 +274,8 @@ export function drawSortedTransparent(
     // Graphic3D primitives, for example).
     gpu.bindCamera(encoder, camera);
     if (transparentList && transparentList.length > 0) {
+        // Transparent nodes have draw slots too (GPUCullPass syncs both lists).
+        state.renderContext.gpuCull = GPUCullPass.systemOf(view);
         drawNodes(
             view,
             state.renderContext,
@@ -281,6 +284,7 @@ export function drawSortedTransparent(
             cluster,
             { oitFilter: filter === 'all' ? null : 'sorted' },
         );
+        state.renderContext.gpuCull = null;
     }
 
     // Graphic3D overlays (debug primitives, gizmos) draw last with the

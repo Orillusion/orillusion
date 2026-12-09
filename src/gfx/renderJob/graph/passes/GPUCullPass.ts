@@ -1,6 +1,9 @@
+import { View3D } from '../../../../core/View3D';
 import { EntityCollect } from '../../collect/EntityCollect';
+import { RTResourceMap } from '../../frame/RTResourceMap';
 import { GPUCullSystem } from '../../cull/GPUCullSystem';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
+import { HIZ_PYRAMID } from './HiZPass';
 
 export const VISIBILITY_BUFFER = '_VisibilityBuffer';
 export const DRAW_CMDS_BUFFER = '_DrawCmds';
@@ -13,8 +16,11 @@ export const DRAW_COUNT_BUFFER = '_DrawCount';
  * Each frame:
  *   1. Rebuild the draw-slot table from the view's opaque and transparent
  *      render lists and upload each slot's world AABB and draw arguments.
- *   2. Dispatch the frustum-cull compute pass for the view camera.
- *   3. {@link ColorPass} then draws every opaque slot with
+ *   2. Dispatch the cull compute pass for the view camera: frustum, and
+ *      with `setting.render.gpuCullOcclusion` also Hi-Z occlusion against
+ *      the previous frame's depth pyramid.
+ *   3. The passes that draw with the view camera (pre-depth, color, sorted
+ *      transparent, OIT, depth peeling) then draw every slot with
  *      `drawIndexedIndirect` against `_DrawCmds`; culled slots carry
  *      `instanceCount = 0`.
  *
@@ -27,9 +33,22 @@ export class GPUCullPass extends RenderGraphPass {
     public readonly name = 'GPUCullPass';
 
     protected _system!: GPUCullSystem;
+    protected _occlusion: boolean = false;
+
+    /** The view's GPU cull system when `setting.render.gpuCull` registered this pass, else null. */
+    public static systemOf(view: View3D): GPUCullSystem | null {
+        return view.renderGraph?.getPass<GPUCullPass>('GPUCullPass')?.system ?? null;
+    }
 
     public setup(b: RenderGraphBuilder): void {
         this._system = new GPUCullSystem(b.context3D);
+        const render = b.view.engine3D.setting.render;
+        // The pyramid stores rasterizer depth; logarithmic depth is written
+        // per fragment on another curve, so the two can not be compared.
+        this._occlusion = !!render.gpuCullOcclusion && !render.useLogDepth;
+        this._system.occlusion = this._occlusion;
+        // No graph read of the pyramid: HiZPass runs later in the frame, and
+        // what this pass wants is the pyramid it left behind the frame before.
         b.write(VISIBILITY_BUFFER, () => this._system.visibilityBuffer);
         b.write(DRAW_CMDS_BUFFER, () => this._system.drawCmdsBuffer);
         b.write(DRAW_COUNT_BUFFER, () => this._system.drawCountBuffer);
@@ -40,6 +59,10 @@ export class GPUCullPass extends RenderGraphPass {
         // The same lists the color passes iterate, so every node they draw has a slot.
         const collectInfo = EntityCollect.instance.getRenderNodes(ctx.view.scene, camera);
         this._system.sync(collectInfo.opaqueList ?? [], collectInfo.transparentList ?? []);
+        if (this._occlusion) {
+            const pyramid = RTResourceMap.getTexture(ctx.view.engine3D.context3D, HIZ_PYRAMID);
+            this._system.setHiZ(pyramid ?? null, (pyramid?.textureDescriptor as GPUTextureDescriptor | undefined)?.mipLevelCount ?? 1);
+        }
         this._system.execute(camera);
     }
 

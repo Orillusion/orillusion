@@ -1,6 +1,7 @@
 /**
- * GPU-driven mesh-level frustum culling. Tests the world-space AABB of every
- * draw slot against the six camera frustum planes and writes one indexed
+ * GPU-driven mesh-level culling. Tests the world-space AABB of every draw
+ * slot against the six camera frustum planes — and, in the Hi-Z variant,
+ * against the depth pyramid of the previous frame — and writes one indexed
  * indirect draw command per slot:
  *
  *   - `drawCmds[i]`: the slot's `drawIndexedIndirect` arguments. A culled or
@@ -15,9 +16,16 @@
  *   - boundsMaxIndexCount (vec4): xyz = world AABB max, w = bitcast(index count)
  *   - drawArgs (vec4): bitcast (firstIndex, baseVertex, instanceCount, enable flag)
  *
+ * Occlusion (Hi-Z variant): the box is projected with the view-projection
+ * matrix the pyramid was rendered with (the previous frame's), and its
+ * nearest depth is compared with the farthest depth stored over its screen
+ * footprint. The test only ever answers "occluded" when the whole footprint
+ * was on screen in that frame and the box was entirely in front of that
+ * camera; everything else stays visible.
+ *
  * @internal
  */
-export let GPUFrustumCull_cs: string = /*wgsl*/`
+const cullShader = (hiZ: boolean) => /*wgsl*/`
     struct MeshMeta {
         boundsMinMatrixIdx: vec4<f32>,
         boundsMaxIndexCount: vec4<f32>,
@@ -36,9 +44,14 @@ export let GPUFrustumCull_cs: string = /*wgsl*/`
         // Six camera frustum planes (xyz = inward normal, w = offset).
         frustumPlanes: array<vec4<f32>, 6>,
         meshCount: u32,
+        // 1 when this dispatch may reject slots by occlusion.
+        occlusion: u32,
+        hizMips: u32,
         _pad0: u32,
-        _pad1: u32,
-        _pad2: u32,
+        // View-projection matrix of the frame the Hi-Z pyramid was built from.
+        prevViewProj: mat4x4<f32>,
+        hizSize: vec2<f32>,
+        _pad1: vec2<f32>,
     };
 
     @group(0) @binding(0) var<uniform> cullSettings: CullSettings;
@@ -46,7 +59,46 @@ export let GPUFrustumCull_cs: string = /*wgsl*/`
     @group(0) @binding(2) var<storage, read_write> visibility: array<u32>;
     @group(0) @binding(3) var<storage, read_write> drawCmds: array<DrawIndirectArgs>;
     @group(0) @binding(4) var<storage, read_write> drawCount: array<atomic<u32>, 1>;
+${hiZ ? /*wgsl*/`
+    @group(0) @binding(5) var hizTex: texture_2d<f32>;
 
+    fn isOccluded(bMin: vec3<f32>, bMax: vec3<f32>) -> bool {
+        // "unbounded" slots (see GPUCullSystem) have no footprint
+        if (bMax.x - bMin.x > 1.0e20) { return false; }
+        var lo = vec3<f32>(1.0e30);
+        var hi = vec3<f32>(-1.0e30);
+        for (var c: u32 = 0u; c < 8u; c = c + 1u) {
+            let corner = vec3<f32>(
+                select(bMin.x, bMax.x, (c & 1u) != 0u),
+                select(bMin.y, bMax.y, (c & 2u) != 0u),
+                select(bMin.z, bMax.z, (c & 4u) != 0u),
+            );
+            let clip = cullSettings.prevViewProj * vec4<f32>(corner, 1.0);
+            // touching the camera plane of that frame: no usable footprint
+            if (clip.w <= 1.0e-4) { return false; }
+            let ndc = clip.xyz / clip.w;
+            lo = min(lo, ndc);
+            hi = max(hi, ndc);
+        }
+        // Nothing is known about what was outside that frame's view.
+        if (lo.z < 0.0 || lo.x < -1.0 || hi.x > 1.0 || lo.y < -1.0 || hi.y > 1.0) { return false; }
+
+        let pLo = vec2<f32>(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * cullSettings.hizSize;
+        let pHi = vec2<f32>(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * cullSettings.hizSize;
+        // The mip whose texels are at least as large as the footprint: the
+        // footprint then touches at most 2 x 2 of them.
+        let extent = max(pHi.x - pLo.x, pHi.y - pLo.y);
+        let mip = u32(clamp(ceil(log2(max(extent, 1.0))), 0.0, f32(cullSettings.hizMips - 1u)));
+        let last = vec2<i32>(textureDimensions(hizTex, mip)) - vec2<i32>(1);
+        let tLo = clamp(vec2<i32>(pLo) >> vec2<u32>(mip), vec2<i32>(0), last);
+        let tHi = clamp(vec2<i32>(pHi) >> vec2<u32>(mip), vec2<i32>(0), last);
+        let farthest = max(
+            max(textureLoad(hizTex, tLo, mip).r, textureLoad(hizTex, vec2<i32>(tHi.x, tLo.y), mip).r),
+            max(textureLoad(hizTex, vec2<i32>(tLo.x, tHi.y), mip).r, textureLoad(hizTex, tHi, mip).r),
+        );
+        return lo.z > farthest;
+    }
+` : ''}
     fn aabbOutsidePlane(planeNormal: vec3<f32>, planeOffset: f32, bMin: vec3<f32>, bMax: vec3<f32>) -> bool {
         // Pick the AABB corner farthest along the plane normal — if even
         // that corner is on the negative side of the plane, the whole
@@ -79,6 +131,11 @@ export let GPUFrustumCull_cs: string = /*wgsl*/`
             }
         }
 
+${hiZ ? /*wgsl*/`
+        if (visible && cullSettings.occlusion != 0u && isOccluded(bMin, bMax)) {
+            visible = false;
+        }
+` : ''}
         if (visible) {
             atomicAdd(&drawCount[0], 1u);
         }
@@ -93,3 +150,8 @@ export let GPUFrustumCull_cs: string = /*wgsl*/`
         );
     }
 `;
+
+/** Frustum test only. @internal */
+export let GPUFrustumCull_cs: string = cullShader(false);
+/** Frustum test, then Hi-Z occlusion test against the previous frame's depth pyramid. @internal */
+export let GPUFrustumCullHiZ_cs: string = cullShader(true);

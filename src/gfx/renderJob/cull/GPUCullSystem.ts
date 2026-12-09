@@ -1,4 +1,4 @@
-import { GPUFrustumCull_cs } from '../../../assets/shader/compute/GPUFrustumCull_cs';
+import { GPUFrustumCull_cs, GPUFrustumCullHiZ_cs } from '../../../assets/shader/compute/GPUFrustumCull_cs';
 import { ShaderLib } from '../../../assets/shader/ShaderLib';
 import { Camera3D } from '../../../core/Camera3D';
 import { RenderNode } from '../../../components/renderer/RenderNode';
@@ -7,6 +7,7 @@ import { Context3D, bindCtx } from '../../graphics/webGpu/Context3D';
 import { ComputeShader } from '../../graphics/webGpu/shader/ComputeShader';
 import { StorageGPUBuffer } from '../../graphics/webGpu/core/buffer/StorageGPUBuffer';
 import { UniformGPUBuffer } from '../../graphics/webGpu/core/buffer/UniformGPUBuffer';
+import { Texture } from '../../graphics/webGpu/core/texture/Texture';
 
 /**
  * GPU-driven mesh culling system.
@@ -15,7 +16,8 @@ import { UniformGPUBuffer } from '../../graphics/webGpu/core/buffer/UniformGPUBu
  * and uploads its world-space AABB and draw arguments; {@link execute} then
  * runs a compute pass that tests every slot against the camera frustum and
  * writes one `drawIndexedIndirect` command per slot, with `instanceCount = 0`
- * for the culled ones. The renderer draws slot `i` with
+ * for the culled ones. With {@link occlusion} it also rejects slots hidden
+ * behind what the previous frame drew (Hi-Z). The renderer draws slot `i` with
  * `drawIndexedIndirect(drawCmdsBuffer, i * 20)` — see
  * {@link RenderNode.renderPass2} — so the visibility decision never comes
  * back to the CPU.
@@ -36,8 +38,8 @@ export class GPUCullSystem {
     public static readonly DRAW_CMD_BYTES = 20;
     /** 32-bit words of per-slot metadata: 3 × vec4. */
     private static readonly STRIDE = 12;
-    /** 32-bit words of the settings uniform: 6 planes + 4 counters. */
-    private static readonly SETTINGS_WORDS = 28;
+    /** 32-bit words of the settings uniform: 6 planes, 4 counters, a matrix, 4 Hi-Z words. */
+    private static readonly SETTINGS_WORDS = 48;
 
     private static readonly UNBOUNDED_MIN = { x: -1e30, y: -1e30, z: -1e30 };
     private static readonly UNBOUNDED_MAX = { x: 1e30, y: 1e30, z: 1e30 };
@@ -61,6 +63,27 @@ export class GPUCullSystem {
     private _drawCountBuffer: StorageGPUBuffer | null = null;
     private _settingsBuffer: UniformGPUBuffer | null = null;
     private _compute: ComputeShader | null = null;
+    /** Same pass with the Hi-Z occlusion test; only built when {@link occlusion} is on. */
+    private _computeHiZ: ComputeShader | null = null;
+
+    /**
+     * Also cull by occlusion against the depth pyramid given to
+     * {@link setHiZ}. Set before the first {@link sync}.
+     *
+     * The pyramid holds the previous frame, so the test is one frame behind:
+     * something that was hidden and comes into view (the camera or an
+     * occluder moved) is drawn one frame late. Slots whose box was not
+     * completely inside the previous frame's view are never rejected.
+     */
+    public occlusion: boolean = false;
+    private _hiz: Texture | null = null;
+    private _hizGpu: GPUTexture | null = null;
+    private _hizMips: number = 1;
+    /** View-projection the pyramid was rendered with, and the camera it belongs to. */
+    private readonly _prevViewProj = new Float32Array(16);
+    private _prevCamera: Camera3D | null = null;
+    /** True when the last {@link execute} ran the occlusion test. For tests and debugging. */
+    public occlusionActive: boolean = false;
 
     /** Bumped by every {@link sync}; a node's slot is valid only for the sync that wrote it. */
     private _syncId: number = 0;
@@ -76,6 +99,17 @@ export class GPUCullSystem {
     public get visibilityBuffer(): StorageGPUBuffer | null { return this._visibilityBuffer; }
     public get drawCmdsBuffer(): StorageGPUBuffer | null { return this._drawCmdsBuffer; }
     public get drawCountBuffer(): StorageGPUBuffer | null { return this._drawCountBuffer; }
+
+    /**
+     * The max-depth pyramid of the previous frame's opaque scene (see
+     * `HiZPass`), or null when there is none; call every frame before
+     * {@link execute}.
+     * @param mipLevelCount number of mip levels of `texture`
+     */
+    public setHiZ(texture: Texture | null, mipLevelCount: number = 1): void {
+        this._hiz = texture;
+        this._hizMips = Math.max(1, mipLevelCount);
+    }
 
     /**
      * True for a node whose draws this system culls: a non-instanced indexed
@@ -165,6 +199,11 @@ export class GPUCullSystem {
 
         ShaderLib.register('GPUFrustumCull_cs', GPUFrustumCull_cs);
         this._compute = new ComputeShader(GPUFrustumCull_cs);
+        if (this.occlusion) {
+            ShaderLib.register('GPUFrustumCullHiZ_cs', GPUFrustumCullHiZ_cs);
+            this._computeHiZ = new ComputeShader(GPUFrustumCullHiZ_cs);
+            this._hizGpu = null;
+        }
         const bound = <T extends { _boundCtx: Context3D | null }>(b: T): T => { bindCtx(b, ctx); return b; };
 
         this._settingsBuffer ??= bound(new UniformGPUBuffer(GPUCullSystem.SETTINGS_WORDS));
@@ -173,14 +212,17 @@ export class GPUCullSystem {
         this._visibilityBuffer = bound(new StorageGPUBuffer(this._capacity, GPUBufferUsage.COPY_SRC));
         this._drawCmdsBuffer = bound(new StorageGPUBuffer(this._capacity * 5, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC));
 
-        this._compute.setUniformBuffer('cullSettings', this._settingsBuffer);
-        this._compute.setStorageBuffer('meshes', this._meshMetadataBuffer);
-        this._compute.setStorageBuffer('visibility', this._visibilityBuffer);
-        this._compute.setStorageBuffer('drawCmds', this._drawCmdsBuffer);
-        this._compute.setStorageBuffer('drawCount', this._drawCountBuffer);
-        this._compute.workerSizeX = Math.max(1, Math.ceil(this._capacity / 64));
-        this._compute.workerSizeY = 1;
-        this._compute.workerSizeZ = 1;
+        for (const compute of [this._compute, this._computeHiZ]) {
+            if (!compute) continue;
+            compute.setUniformBuffer('cullSettings', this._settingsBuffer);
+            compute.setStorageBuffer('meshes', this._meshMetadataBuffer);
+            compute.setStorageBuffer('visibility', this._visibilityBuffer);
+            compute.setStorageBuffer('drawCmds', this._drawCmdsBuffer);
+            compute.setStorageBuffer('drawCount', this._drawCountBuffer);
+            compute.workerSizeX = Math.max(1, Math.ceil(this._capacity / 64));
+            compute.workerSizeY = 1;
+            compute.workerSizeZ = 1;
+        }
     }
 
     /** Stage the metadata of every draw of a node; returns the number of slots written. */
@@ -234,14 +276,49 @@ export class GPUCullSystem {
             this._settingsF32[p * 4 + 3] = plane.w;
         }
         this._settingsU32[24] = this._slotCount;
+
+        // Occlusion needs the pyramid and the matrix it was rendered with: the
+        // previous execute() of this same camera. The first frame, and the
+        // first frame after switching cameras, only cull by frustum.
+        let compute = this._compute;
+        const hiz = this._computeHiZ ? this._hiz : null;
+        let occlusion = !!hiz && this._prevCamera === camera;
+        if (hiz) {
+            const gpuTexture = hiz.getGPUTexture();
+            if (gpuTexture !== this._hizGpu) {
+                // New or resized pyramid: nothing has been written to it yet,
+                // so it can not be tested against this frame, and the bind
+                // group has to be rebuilt.
+                occlusion = false;
+                this._hizGpu = gpuTexture;
+                // The texture's own view shows a single mip level; the test reads
+                // the level that fits each footprint, so bind a view of the whole chain.
+                const allMips = gpuTexture.createView({ label: 'GPUCull_HiZ' });
+                const pyramid: Texture = Object.create(hiz);
+                pyramid.getGPUView = () => allMips;
+                this._computeHiZ!.setSamplerTexture('hizTex', pyramid);
+                this._computeHiZ!.bindGroups[0] = null;
+            }
+            compute = this._computeHiZ!;
+            this._settingsF32.set(this._prevViewProj, 28);
+            this._settingsF32[44] = hiz.width;
+            this._settingsF32[45] = hiz.height;
+        }
+        this._settingsU32[25] = occlusion ? 1 : 0;
+        this._settingsU32[26] = this._hizMips;
+        this.occlusionActive = occlusion;
         queue.writeBuffer(this._settingsBuffer!.buffer, 0, this._settings);
         queue.writeBuffer(this._drawCountBuffer!.buffer, 0, this._zero);
 
         const gpu = ctx.gpuContext;
         const command = gpu.beginCommandEncoder();
-        gpu.computeCommand(command, [this._compute]);
+        gpu.computeCommand(command, [compute]);
         gpu.endCommandEncoder(command);
         this._camera = camera;
+
+        // What this frame renders is what the next frame's pyramid shows.
+        this._prevViewProj.set(camera.pvMatrix.rawData);
+        this._prevCamera = camera;
     }
 
     /** Release the GPU buffers. */
@@ -251,7 +328,9 @@ export class GPUCullSystem {
         }
         this._meshMetadataBuffer = this._visibilityBuffer = this._drawCmdsBuffer = this._drawCountBuffer = null;
         this._settingsBuffer = null;
-        this._compute = null;
+        this._compute = this._computeHiZ = null;
+        this._hiz = this._hizGpu = null;
+        this._prevCamera = null;
         this._syncId++;
         this._capacity = this._slotCount = 0;
         this._camera = null;
