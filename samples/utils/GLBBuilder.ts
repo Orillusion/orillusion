@@ -234,3 +234,46 @@ export function buildExtensionTexturesGLB(png: ArrayBuffer, size = 2): Blob {
     json.buffers[0].byteLength = bin.byteLength;
     return buildGLB(json, bin);
 }
+
+/**
+ * A unit quad in the XY plane (facing +Z) whose base color texture is a KTX2
+ * image referenced through KHR_texture_basisu and embedded in the GLB.
+ * @param ktx2 contents of a .ktx2 file (Basis Universal ETC1S or UASTC)
+ * @param size edge length of the quad
+ */
+export function buildKTX2QuadGLB(ktx2: ArrayBuffer, size: number = 2): Blob {
+    const w = new BinWriter();
+    const h = size / 2;
+    const vImg = w.add(new Uint8Array(ktx2));
+    const vPos = w.add(new Float32Array([-h, -h, 0, h, -h, 0, h, h, 0, -h, h, 0]));
+    const vNor = w.add(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    // glTF UV origin is the top-left corner of the image.
+    const vUv = w.add(new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]));
+    const vIdx = w.add(new Uint16Array([0, 1, 2, 0, 2, 3]));
+    const json = {
+        asset: { version: '2.0', generator: 'orillusion-samples GLBBuilder' },
+        extensionsUsed: ['KHR_texture_basisu'],
+        extensionsRequired: ['KHR_texture_basisu'],
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ name: 'KTX2Quad', mesh: 0 }],
+        meshes: [{ name: 'QuadMesh', primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
+        materials: [{
+            name: 'KTX2Material',
+            pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 },
+        }],
+        textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }],
+        images: [{ name: 'ktx2-image', bufferView: vImg, mimeType: 'image/ktx2' }],
+        accessors: [
+            { bufferView: vPos, componentType: 5126, count: 4, type: 'VEC3', min: [-h, -h, 0], max: [h, h, 0] },
+            { bufferView: vNor, componentType: 5126, count: 4, type: 'VEC3' },
+            { bufferView: vUv, componentType: 5126, count: 4, type: 'VEC2' },
+            { bufferView: vIdx, componentType: 5123, count: 6, type: 'SCALAR' },
+        ],
+        bufferViews: w.views,
+        buffers: [{ byteLength: 0 }],
+    };
+    const bin = w.finish();
+    json.buffers[0].byteLength = bin.byteLength;
+    return buildGLB(json, bin);
+}

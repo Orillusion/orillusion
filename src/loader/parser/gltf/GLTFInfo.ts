@@ -47,6 +47,7 @@ export class GLTF_Info {
         source: number;
         name: string;
         dtexture: any;
+        extensions?: { [name: string]: any };
     }[];
     cameras: any;
     skins: any;

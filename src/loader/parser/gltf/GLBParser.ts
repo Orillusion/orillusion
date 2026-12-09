@@ -1,4 +1,5 @@
 import { BitmapTexture2D } from '../../../textures/BitmapTexture2D';
+import { KHR_texture_basisu } from './extends/KHR_texture_basisu';
 import { ParserBase } from '../ParserBase';
 import { ParserFormat } from '../ParserFormat';
 import { GLTF_Info } from './GLTFInfo';
@@ -88,6 +89,8 @@ export class GLBParser extends ParserBase {
             for (let i = 0; i < this._gltf.images.length; i++) {
                 let image = this._gltf.images[i];
                 image.name = image.name || 'bufferView_' + image.bufferView.toString();
+                // KTX2 images are transcoded on demand by KHR_texture_basisu, not by the bitmap decoder.
+                if (KHR_texture_basisu.isKTX2Image(image)) continue;
                 const bufferView = this._gltf.bufferViews[image.bufferView];
                 const buffer = this._gltf.buffers[bufferView.buffer];
                 let dataBuffer = new Uint8Array(buffer.dbuffer, bufferView.byteOffset, bufferView.byteLength);
@@ -120,6 +123,8 @@ export class GLBParser extends ParserBase {
             for (let i = 0; i < this._gltf.images.length; i++) {
                 let image = this._gltf.images[i];
                 image.name = image.name || 'bufferView_' + image.bufferView.toString();
+                // KTX2 images are transcoded on demand by KHR_texture_basisu, not by the bitmap decoder.
+                if (KHR_texture_basisu.isKTX2Image(image)) continue;
                 const bufferView = this._gltf.bufferViews[image.bufferView];
                 const buffer = this._gltf.buffers[bufferView.buffer];
                 let dataBuffer = new Uint8Array(buffer.dbuffer, bufferView.byteOffset, bufferView.byteLength);
