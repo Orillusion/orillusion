@@ -27,7 +27,16 @@ export interface BasisTranscodeResult {
     /** True for UASTC payloads, false for ETC1S. */
     isUASTC: boolean;
     target: BasisTargetFormat;
-    levels: { width: number, height: number, data: Uint8Array }[];
+    /** 6 for a cube map, else 1. */
+    faces: number;
+    /** Number of array layers; 0 when the file is not an array texture. */
+    layers: number;
+    /**
+     * Mip chain, largest level first. `images` holds every image of the
+     * level — one per layer, or per cube face in the order +X, -X, +Y, -Y,
+     * +Z, -Z; `data` is the first of them.
+     */
+    levels: { width: number, height: number, data: Uint8Array, images: Uint8Array[] }[];
 }
 
 /**
@@ -168,7 +177,9 @@ function basisWorker() {
             try {
                 file = new basis.KTX2File(new Uint8Array(msg.buffer));
                 if (!file.isValid()) throw new Error('invalid or unsupported KTX2 file (only Basis Universal ETC1S / UASTC payloads are supported)');
-                if (file.getFaces() !== 1 || file.getLayers() > 1) throw new Error('cube and array KTX2 textures are not supported');
+                const faces = file.getFaces(), layers = file.getLayers();
+                if (faces !== 1 && faces !== 6) throw new Error(`KTX2 file with ${faces} faces`);
+                if (faces === 6 && layers > 0) throw new Error('cube array KTX2 textures are not supported');
                 const width = file.getWidth(), height = file.getHeight(), levelCount = file.getLevels();
                 const hasAlpha = !!file.getHasAlpha(), isUASTC = !!file.isUASTC();
                 // KHR_DF_TRANSFER_SRGB = 2
@@ -180,12 +191,18 @@ function basisWorker() {
                 const levels = [], transfer = [];
                 for (let level = 0; level < levelCount; level++) {
                     const info = file.getImageLevelInfo(level, 0, 0);
-                    const data = new Uint8Array(file.getImageTranscodedSizeInBytes(level, 0, 0, format));
-                    if (!file.transcodeImage(data, level, 0, 0, format, 0, -1, -1)) throw new Error(`transcodeImage failed at level ${level}`);
-                    levels.push({ width: info.origWidth, height: info.origHeight, data });
-                    transfer.push(data.buffer);
+                    const images = [];
+                    for (let layer = 0; layer < Math.max(layers, 1); layer++) {
+                        for (let face = 0; face < faces; face++) {
+                            const data = new Uint8Array(file.getImageTranscodedSizeInBytes(level, layer, face, format));
+                            if (!file.transcodeImage(data, level, layer, face, format, 0, -1, -1)) throw new Error(`transcodeImage failed at level ${level}, layer ${layer}, face ${face}`);
+                            images.push(data);
+                            transfer.push(data.buffer);
+                        }
+                    }
+                    levels.push({ width: info.origWidth, height: info.origHeight, data: images[0], images });
                 }
-                post({ type: 'transcode', id: msg.id, result: { width, height, hasAlpha, isSRGB, isUASTC, target, levels } }, transfer);
+                post({ type: 'transcode', id: msg.id, result: { width, height, hasAlpha, isSRGB, isUASTC, target, faces, layers, levels } }, transfer);
             } catch (err: any) {
                 post({ type: 'error', id: msg.id, error: String(err?.message ?? err) });
             } finally {

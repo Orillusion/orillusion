@@ -27,8 +27,10 @@ export class Sample_KTX2 {
         const info: { [name: string]: string } = { device: JSON.stringify(engine.context3D.textureCompression) };
 
         // stand-alone .ktx2 files
-        const etc1s = await engine.res.loadKTX2Texture(etc1sUrl, undefined, 'srgb');
-        const uastc = await engine.res.loadKTX2Texture(uastcUrl, undefined, 'srgb');
+        // (a cube map or array .ktx2 loads the same way and comes back as a
+        // CompressedTextureCube / CompressedTexture2DArray)
+        const etc1s = await engine.res.loadKTX2Texture(etc1sUrl, undefined, 'srgb') as CompressedTexture2D;
+        const uastc = await engine.res.loadKTX2Texture(uastcUrl, undefined, 'srgb') as CompressedTexture2D;
         this.addQuad(etc1s, -4.5);
         this.addQuad(uastc, 0);
         info['ETC1S'] = this.describe(etc1s);

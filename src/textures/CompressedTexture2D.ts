@@ -11,8 +11,14 @@ export interface CompressedTextureLevel {
     width: number;
     /** Height of this level in texels (not rounded up to the block size). */
     height: number;
-    /** Encoded payload of this level. */
+    /** Encoded payload of this level (of its first image, when there are several). */
     data: Uint8Array;
+    /**
+     * Encoded payloads of every image of this level, for cube maps (6 faces
+     * in the order +X, -X, +Y, -Y, +Z, -Z) and array textures (one per
+     * layer). A 2D texture does not need it.
+     */
+    images?: Uint8Array[];
 }
 
 /**
@@ -53,6 +59,48 @@ export class CompressedTexture2D extends Texture {
     }
 
     /**
+     * Check a mip chain against a format and upload it to `texture`.
+     * Shared by the 2D, cube and array compressed texture classes.
+     * @param images number of faces / layers every level must supply
+     * @returns bytes the texture occupies in GPU memory
+     */
+    public static upload(device: GPUDevice, texture: GPUTexture, format: GPUTextureFormat, levels: CompressedTextureLevel[], images: number = 1): number {
+        const block = CompressedTexture2D.blockSize(format);
+        const bytes = CompressedTexture2D.bytesPerBlock(format);
+        let total = 0;
+        for (let i = 0; i < levels.length; i++) {
+            const level = levels[i];
+            const payloads = level.images ?? [level.data];
+            if (payloads.length < images) throw new Error(`CompressedTexture: level ${i} has ${payloads.length} image(s), ${images} needed`);
+            // A level smaller than one block still occupies a whole block.
+            const blocksX = Math.ceil(level.width / block), blocksY = Math.ceil(level.height / block);
+            const bytesPerRow = blocksX * bytes;
+            for (let layer = 0; layer < images; layer++) {
+                const data = payloads[layer];
+                if (data.byteLength < bytesPerRow * blocksY) {
+                    throw new Error(`CompressedTexture: level ${i} image ${layer} has ${data.byteLength} bytes, ${format} ${level.width}x${level.height} needs ${bytesPerRow * blocksY}`);
+                }
+                device.queue.writeTexture(
+                    { texture, mipLevel: i, origin: { x: 0, y: 0, z: layer } },
+                    data as BufferSource,
+                    { bytesPerRow, rowsPerImage: blocksY },
+                    { width: blocksX * block, height: blocksY * block, depthOrArrayLayers: 1 },
+                );
+                total += bytesPerRow * blocksY;
+            }
+        }
+        return total;
+    }
+
+    /** Throw unless `width` x `height` fits the block size of `format`. */
+    public static checkSize(format: GPUTextureFormat, width: number, height: number): void {
+        const block = CompressedTexture2D.blockSize(format);
+        if (block > 1 && (width % block !== 0 || height % block !== 0)) {
+            throw new Error(`CompressedTexture: ${format} needs a size that is a multiple of ${block}, got ${width}x${height}`);
+        }
+    }
+
+    /**
      * Create the GPU texture and upload every mip level.
      * @param format GPU format of the payloads
      * @param levels mip chain, largest level first; each level is half the previous one
@@ -60,35 +108,12 @@ export class CompressedTexture2D extends Texture {
      */
     public create(format: GPUTextureFormat, levels: CompressedTextureLevel[], ctx?: Context3D): this {
         this._ensureBound(ctx);
-        const device = this._boundCtx!.device;
-        const block = CompressedTexture2D.blockSize(format);
-        const bytes = CompressedTexture2D.bytesPerBlock(format);
         const { width, height } = levels[0];
-        if (block > 1 && (width % block !== 0 || height % block !== 0)) {
-            throw new Error(`CompressedTexture2D: ${format} needs a size that is a multiple of ${block}, got ${width}x${height}`);
-        }
+        CompressedTexture2D.checkSize(format, width, height);
 
         this.mipmapCount = levels.length;
         this.createTextureDescriptor(width, height, levels.length, format, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC);
-
-        const texture = this.getGPUTexture();
-        this.gpuByteLength = 0;
-        for (let i = 0; i < levels.length; i++) {
-            const level = levels[i];
-            // A level smaller than one block still occupies a whole block.
-            const blocksX = Math.ceil(level.width / block), blocksY = Math.ceil(level.height / block);
-            const bytesPerRow = blocksX * bytes;
-            if (level.data.byteLength < bytesPerRow * blocksY) {
-                throw new Error(`CompressedTexture2D: level ${i} has ${level.data.byteLength} bytes, ${format} ${level.width}x${level.height} needs ${bytesPerRow * blocksY}`);
-            }
-            device.queue.writeTexture(
-                { texture, mipLevel: i },
-                level.data as BufferSource,
-                { bytesPerRow, rowsPerImage: blocksY },
-                { width: blocksX * block, height: blocksY * block, depthOrArrayLayers: 1 },
-            );
-            this.gpuByteLength += bytesPerRow * blocksY;
-        }
+        this.gpuByteLength = CompressedTexture2D.upload(this._boundCtx!.device, this.getGPUTexture(), format, levels);
         this.noticeChange();
         return this;
     }
