@@ -25,6 +25,15 @@ and temporal effects (TAA, animated grain), and give shadow / bloom scenes a few
 more `frames` to settle. The test itself rejects scenes that are blank or that
 still change from frame to frame.
 
+## CI
+
+CI runs the same tests on SwiftShader (`npm run test:ci`). The baselines are
+generated on a real GPU and must also pass there, so check a new or changed
+scene locally with `TEST_FILTER=visual npm run test:ci` before committing.
+Scenes use the analytic gradient sky from `baseScene()`; do not add
+`AtmosphericComponent`, its scattering shader is too slow on a software
+rasterizer for the scene to reach its frame count.
+
 ## Tolerances
 
 `DEFAULT_TOLERANCE` allows a per-channel difference of 0.06 on a single cell and

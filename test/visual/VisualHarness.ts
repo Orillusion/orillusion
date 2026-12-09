@@ -60,8 +60,11 @@ export async function createVisualEngine(setting: any = {}): Promise<Engine3D> {
     return Engine3D.init({ canvasConfig: { canvas, devicePixelRatio: 1 }, setting });
 }
 
-/** Wait until this engine has rendered `frames` more frames. */
-export async function settle(engine: Engine3D, frames: number = 40, timeoutMs: number = 20000): Promise<void> {
+/**
+ * Wait until this engine has rendered `frames` more frames. The timeout is generous
+ * because CI renders on a software rasterizer (SwiftShader) on a two-core runner.
+ */
+export async function settle(engine: Engine3D, frames: number = 40, timeoutMs: number = 60000): Promise<void> {
     const target = engine.frameCount + frames;
     const deadline = performance.now() + timeoutMs;
     while (engine.frameCount < target) {

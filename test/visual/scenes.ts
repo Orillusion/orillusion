@@ -1,6 +1,6 @@
 import {
-    AtmosphericComponent, BloomPost, BoxGeometry, CameraUtil, Color, DirectLight, Engine3D, LensPost, LitMaterial, MaterialVariants,
-    MeshRenderer, Object3D, PointLight, PostProcessingComponent, Scene3D, SphereGeometry, SpotLight, TorusGeometry, UnLitMaterial, Vector3, View3D, BlendMode,
+    BloomPost, BoxGeometry, CameraUtil, Color, DirectLight, Engine3D, Float16ArrayTexture, LDRTextureCube, LensPost, LitMaterial, MaterialVariants,
+    MeshRenderer, Object3D, PointLight, PostProcessingComponent, Scene3D, SkyRenderer, SphereGeometry, SpotLight, TorusGeometry, UnLitMaterial, Vector3, View3D, BlendMode,
 } from '@orillusion/core';
 import { buildVariantsDemoGLB } from '@samples/utils/GLBBuilder';
 import { Tolerance } from './VisualHarness';
@@ -15,9 +15,30 @@ export interface VisualSceneDef {
     tolerance?: Tolerance;
 }
 
+/**
+ * Analytic environment: an equirectangular gradient (blue zenith, bright horizon, dark ground)
+ * that brightens toward one azimuth, so reflections vary with direction. The atmospheric sky
+ * is not used here: its scattering shader is so slow on a software rasterizer (CI runs
+ * SwiftShader) that the scenes never reach their frame count.
+ */
+function gradientSky(engine: Engine3D): LDRTextureCube {
+    const w = 64, h = 32, px: number[] = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const up = 1 - 2 * (y + 0.5) / h;                                   // +1 zenith .. -1 nadir
+        const lobe = 0.7 + 0.6 * (0.5 + 0.5 * Math.cos(2 * Math.PI * (x + 0.5) / w));
+        const c = up >= 0 ? [0.25 + 0.6 * (1 - up), 0.4 + 0.5 * (1 - up), 0.8 + 0.2 * (1 - up)] : [0.12, 0.1, 0.09];
+        px.push(c[0] * lobe, c[1] * lobe, c[2] * lobe, 1);
+    }
+    const erp = new Float16ArrayTexture().create(w, h, px, false, engine.context3D);
+    return new LDRTextureCube().createFromTexture(32, erp, engine.context3D);
+}
+
 function baseScene(engine: Engine3D, camPos: Vector3, target: Vector3, sky = true): { scene: Scene3D; view: View3D } {
     const scene = new Scene3D();
-    if (sky) scene.addComponent(AtmosphericComponent).sunY = 0.6;
+    if (sky) {
+        scene.addComponent(SkyRenderer);
+        scene.envMap = gradientSky(engine);
+    }
     const camera = CameraUtil.createCamera3DObject(scene, 'camera');
     camera.perspective(50, 320 / 180, 0.1, 500);
     camera.lookAt(camPos, target);

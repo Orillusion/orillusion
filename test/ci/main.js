@@ -81,7 +81,11 @@ app.whenReady().then(() => {
         }
     })
     vite.stderr.on('data', data=>{
-        console.error(`\x1b[31m${data.toString()}\x1b[0m`)
+        // newer npm prints `npm warn Unknown project config ...` for the
+        // pnpm-only keys in .npmrc; that is npx talking, not vite failing.
+        const log = data.toString().split('\n').filter(l => l.trim() && !/^npm warn/i.test(l)).join('\n')
+        if (!log) return
+        console.error(`\x1b[31m${log}\x1b[0m`)
         close(1)
     })
     vite.unref()
