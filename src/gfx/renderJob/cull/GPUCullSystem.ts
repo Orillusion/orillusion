@@ -1,243 +1,259 @@
 import { GPUFrustumCull_cs } from '../../../assets/shader/compute/GPUFrustumCull_cs';
 import { ShaderLib } from '../../../assets/shader/ShaderLib';
-import { View3D } from '../../../core/View3D';
+import { Camera3D } from '../../../core/Camera3D';
 import { RenderNode } from '../../../components/renderer/RenderNode';
-import { Matrix4 } from '../../../math/Matrix4';
-import { Context3D } from '../../graphics/webGpu/Context3D';
+import { MeshRenderer } from '../../../components/renderer/MeshRenderer';
+import { Context3D, bindCtx } from '../../graphics/webGpu/Context3D';
 import { ComputeShader } from '../../graphics/webGpu/shader/ComputeShader';
 import { StorageGPUBuffer } from '../../graphics/webGpu/core/buffer/StorageGPUBuffer';
 import { UniformGPUBuffer } from '../../graphics/webGpu/core/buffer/UniformGPUBuffer';
-import { RTResourceMap } from '../frame/RTResourceMap';
 
 /**
  * GPU-driven mesh culling system.
  *
- * Maintains a per-engine-instance storage buffer of mesh metadata
- * (world-space AABB + matrix index + indexCount/firstIndex/baseVertex)
- * synced from the scene's RenderNode set. Each frame, dispatches a
- * compute pass that:
- *   1. Tests every mesh's AABB against the camera's 6 frustum planes.
- *   2. (Optional, off by default) Tests against `_HiZPyramid` for
- *      occlusion rejection.
- *   3. Atomically appends visible meshes' indirect-draw args to a
- *      `drawCmds` storage buffer, with a `drawCount` atomic counter.
+ * Every frame {@link sync} assigns each cullable draw of the scene a slot
+ * and uploads its world-space AABB and draw arguments; {@link execute} then
+ * runs a compute pass that tests every slot against the camera frustum and
+ * writes one `drawIndexedIndirect` command per slot, with `instanceCount = 0`
+ * for the culled ones. The renderer draws slot `i` with
+ * `drawIndexedIndirect(drawCmdsBuffer, i * 20)` — see
+ * {@link RenderNode.renderPass2} — so the visibility decision never comes
+ * back to the CPU.
  *
- * **Output buffers**:
- *   - `visibilityBuffer` (u32 per mesh) — 1 visible / 0 culled
- *   - `drawCmdsBuffer` ({u32, u32, u32, i32, u32} per visible mesh)
- *   - `drawCountBuffer` (u32, atomic counter)
+ * What is culled on the GPU: non-instanced indexed draws of plain
+ * `MeshRenderer` nodes, plus nodes that opt in (see {@link isCullable}).
+ * Everything else keeps the direct draw path.
  *
- * Renderer integration is OPT-IN and follow-up work — see
- * `GPUCullFeature.execute()`. Without integration the buffers are still
- * computed and observable in dev tools, allowing perf measurement and
- * incremental adoption.
+ * **Output buffers** (one entry per slot):
+ *   - `drawCmdsBuffer` — 5 × u32 indexed indirect arguments
+ *   - `visibilityBuffer` — u32, 1 visible / 0 culled
+ *   - `drawCountBuffer` — single u32, number of visible slots
  *
  * @group GFX
  */
 export class GPUCullSystem {
+    /** Bytes of one indexed indirect draw command. */
+    public static readonly DRAW_CMD_BYTES = 20;
+    /** 32-bit words of per-slot metadata: 3 × vec4. */
+    private static readonly STRIDE = 12;
+    /** 32-bit words of the settings uniform: 6 planes + 4 counters. */
+    private static readonly SETTINGS_WORDS = 28;
+
+    private static readonly UNBOUNDED_MIN = { x: -1e30, y: -1e30, z: -1e30 };
+    private static readonly UNBOUNDED_MAX = { x: 1e30, y: 1e30, z: 1e30 };
+
     private readonly _ctx: Context3D;
 
-    /** Capacity of the metadata SSBO. Resized on demand. */
     private _capacity: number = 0;
-    private _meshCount: number = 0;
+    private _slotCount: number = 0;
 
-    /** Backing CPU staging array (Float32Array view); indexes are
-     *  `meshIdx * STRIDE`. STRIDE = 12 floats = 3 vec4. */
-    private static readonly STRIDE = 12;
-    private _staging: Float32Array | null = null;
+    private _staging: ArrayBuffer | null = null;
+    private _stagingF32: Float32Array | null = null;
+    private _stagingU32: Uint32Array | null = null;
+    private readonly _settings = new ArrayBuffer(GPUCullSystem.SETTINGS_WORDS * 4);
+    private readonly _settingsF32 = new Float32Array(this._settings);
+    private readonly _settingsU32 = new Uint32Array(this._settings);
+    private readonly _zero = new Uint32Array(1);
 
     private _meshMetadataBuffer: StorageGPUBuffer | null = null;
     private _visibilityBuffer: StorageGPUBuffer | null = null;
     private _drawCmdsBuffer: StorageGPUBuffer | null = null;
     private _drawCountBuffer: StorageGPUBuffer | null = null;
     private _settingsBuffer: UniformGPUBuffer | null = null;
-
     private _compute: ComputeShader | null = null;
-    private readonly _viewProj: Matrix4 = new Matrix4().identity();
-    private _useHiZ: boolean = false;
 
-    /** Map of RenderNode instanceID → SSBO slot. */
-    private readonly _slotMap: Map<string, number> = new Map();
+    /** Bumped by every {@link sync}; a node's slot is valid only for the sync that wrote it. */
+    private _syncId: number = 0;
+    /** Camera the current draw commands were culled against; null until {@link execute} ran. */
+    private _camera: Camera3D | null = null;
 
     constructor(ctx: Context3D) {
         this._ctx = ctx;
     }
 
-    public get meshCount(): number { return this._meshCount; }
+    /** Number of draw slots synced this frame. */
+    public get meshCount(): number { return this._slotCount; }
     public get visibilityBuffer(): StorageGPUBuffer | null { return this._visibilityBuffer; }
     public get drawCmdsBuffer(): StorageGPUBuffer | null { return this._drawCmdsBuffer; }
     public get drawCountBuffer(): StorageGPUBuffer | null { return this._drawCountBuffer; }
 
-    /** Toggle Hi-Z occlusion testing (in addition to frustum culling).
-     *  Caller is responsible for ensuring the `_HiZPyramid` texture
-     *  exists in the engine's RTResourceMap before flipping to true. */
-    public set useHiZ(v: boolean) { this._useHiZ = v; }
-    public get useHiZ(): boolean { return this._useHiZ; }
+    /**
+     * True for a node whose draws this system culls: a non-instanced indexed
+     * mesh that is a plain {@link MeshRenderer} or opted in through
+     * {@link RenderNode.gpuCull}. Renderer subclasses (skinned, morph, sprite,
+     * water, dynamic graphics...) may draw outside their bound, so they stay
+     * on the direct draw path unless they opt in.
+     */
+    public static isCullable(node: RenderNode): boolean {
+        if (!node.geometry || !node.object3D || node.instanceCount > 0 || node.drawType === 2) return false;
+        if (node.gpuCull !== undefined) return node.gpuCull;
+        return node.constructor === MeshRenderer;
+    }
+
+    /** Number of draw calls {@link RenderNode.renderPass2} issues for a node, one slot each. */
+    private static drawsOf(node: RenderNode): number {
+        return Math.max(node.materials?.length ?? 0, node.geometry.subGeometries.length);
+    }
+
+    /**
+     * Rebuild the slot table from this frame's render lists and stage every
+     * slot's bounds and draw arguments. Slots are reassigned each frame, so
+     * nodes that left the lists simply stop having one.
+     */
+    public sync(...lists: RenderNode[][]): void {
+        this._camera = null;
+        const syncId = ++this._syncId;
+        // Worst case every node is cullable; sizing up front lets one loop assign and write.
+        let draws = 0;
+        for (const list of lists) {
+            for (let n = 0; n < list.length; n++) {
+                const node = list[n];
+                if (node.geometry) draws += GPUCullSystem.drawsOf(node);
+            }
+        }
+        this._ensureCapacity(draws);
+
+        let count = 0;
+        for (const list of lists) {
+            for (let n = 0; n < list.length; n++) {
+                const node = list[n];
+                // The slot lives on the node (no per-frame map); owner + syncId tell
+                // whether it belongs to this system and this frame.
+                if (node._gpuCullOwner === this && node._gpuCullSync === syncId) continue;
+                if (!GPUCullSystem.isCullable(node)) continue;
+                node._gpuCullOwner = this;
+                node._gpuCullSync = syncId;
+                node._gpuCullSlot = count;
+                count += this._writeMetadata(count, node);
+            }
+        }
+        this._slotCount = count;
+    }
+
+    /**
+     * Byte offset of a node's indirect draw command in {@link drawCmdsBuffer},
+     * or -1 when the node has no slot this frame or the commands were culled
+     * for a different camera (the caller then draws directly).
+     * @param node render node about to be drawn
+     * @param drawIndex index of the draw within the node (material / sub-geometry index)
+     * @param camera camera of the pass that is drawing
+     */
+    public getDrawOffset(node: RenderNode, drawIndex: number, camera: Camera3D): number {
+        if (this._camera !== camera || node._gpuCullOwner !== this || node._gpuCullSync !== this._syncId) return -1;
+        return (node._gpuCullSlot + drawIndex) * GPUCullSystem.DRAW_CMD_BYTES;
+    }
+
+    /** Slot of a node's first draw this frame, or -1. For tests and debugging. */
+    public getSlot(node: RenderNode): number {
+        return node._gpuCullOwner === this && node._gpuCullSync === this._syncId ? node._gpuCullSlot : -1;
+    }
 
     private _ensureCapacity(want: number): void {
         if (want <= this._capacity) return;
-        const newCap = Math.max(64, Math.ceil(want * 1.5));
-        const stride = GPUCullSystem.STRIDE;
-        const newStaging = new Float32Array(newCap * stride);
-        if (this._staging) newStaging.set(this._staging);
-        this._staging = newStaging;
-        this._capacity = newCap;
-        // Force buffer recreation
-        this._meshMetadataBuffer = null;
-        this._visibilityBuffer = null;
-        this._drawCmdsBuffer = null;
-        this._compute = null;
+        this._capacity = Math.max(64, Math.ceil(want * 1.5));
+        this._staging = new ArrayBuffer(this._capacity * GPUCullSystem.STRIDE * 4);
+        this._stagingF32 = new Float32Array(this._staging);
+        this._stagingU32 = new Uint32Array(this._staging);
+        this._createBuffers();
     }
 
-    /** Register a RenderNode in the cull system, returning its SSBO slot.
-     *  Idempotent; calling with an existing node updates its metadata. */
-    public registerNode(node: RenderNode): number {
-        if (!node.geometry || !node.object3D?.bound) return -1;
-        let slot = this._slotMap.get(node.instanceID);
-        if (slot === undefined) {
-            slot = this._meshCount++;
-            this._slotMap.set(node.instanceID, slot);
-            this._ensureCapacity(this._meshCount);
-        }
-        this._writeMetadata(slot, node);
-        return slot;
-    }
-
-    public unregisterNode(node: RenderNode): void {
-        const slot = this._slotMap.get(node.instanceID);
-        if (slot === undefined) return;
-        this._slotMap.delete(node.instanceID);
-        // Mark slot disabled by zeroing enable flag (drawArgs.w).
-        const stride = GPUCullSystem.STRIDE;
-        const base = slot * stride;
-        if (this._staging) this._staging[base + 11] = 0; // drawArgs.w
-    }
-
-    private _writeMetadata(slot: number, node: RenderNode): void {
-        const stride = GPUCullSystem.STRIDE;
-        const base = slot * stride;
-        const buf = this._staging!;
-        const bound = node.object3D.bound as any;
-        // Bound min / max in world space. RenderNode.bound is updated
-        // automatically when the transform changes (octree tracking).
-        const bMin = bound.min ?? bound.center;
-        const bMax = bound.max ?? bound.center;
-        buf[base + 0] = bMin.x; buf[base + 1] = bMin.y; buf[base + 2] = bMin.z;
-        // matrixIdx — RenderNode.transform.worldMatrix.index is the
-        // slot in the global matrix SSBO.
-        buf[base + 3] = bitcastU32ToF32((node.transform as any)?._worldMatrix?.index ?? 0);
-        buf[base + 4] = bMax.x; buf[base + 5] = bMax.y; buf[base + 6] = bMax.z;
-        // index count from the geometry's first sub-geometry's first lod
-        const sub0 = node.geometry?.subGeometries?.[0];
-        const lod0 = sub0?.lodLevels?.[0];
-        const indexCount = lod0?.indexCount ?? 0;
-        const firstIndex = lod0?.indexStart ?? 0;
-        buf[base + 7] = bitcastU32ToF32(indexCount);
-        buf[base + 8] = bitcastU32ToF32(firstIndex);
-        buf[base + 9] = bitcastU32ToF32(0); // baseVertex (TODO: real value)
-        buf[base + 10] = bitcastU32ToF32(node.instanceCount > 0 ? node.instanceCount : 1);
-        buf[base + 11] = bitcastU32ToF32(node.enable ? 1 : 0);
-    }
-
-    /** Dispatch the cull compute pass for the given camera. */
-    public execute(view: View3D): void {
-        if (this._meshCount === 0) return;
+    private _createBuffers(): void {
         const ctx = this._ctx;
+        // Growing happens in sync(), before this frame records any draw, and the
+        // command buffers of earlier frames are already submitted.
+        for (const b of [this._meshMetadataBuffer, this._visibilityBuffer, this._drawCmdsBuffer]) b?.destroy();
 
-        if (!this._compute) {
-            ShaderLib.register('GPUFrustumCull_cs', GPUFrustumCull_cs);
-            this._compute = new ComputeShader(GPUFrustumCull_cs);
+        ShaderLib.register('GPUFrustumCull_cs', GPUFrustumCull_cs);
+        this._compute = new ComputeShader(GPUFrustumCull_cs);
+        const bound = <T extends { _boundCtx: Context3D | null }>(b: T): T => { bindCtx(b, ctx); return b; };
 
-            // Settings: 6 vec4 planes + 4 vec4 viewProj + 1 vec4 (counts) +
-            // 1 vec4 (screenSize + pad) = 6+16+4+4 = 30 floats; round to 32
-            this._settingsBuffer = new UniformGPUBuffer(32);
-            this._compute.setUniformBuffer('cullSettings', this._settingsBuffer);
+        this._settingsBuffer ??= bound(new UniformGPUBuffer(GPUCullSystem.SETTINGS_WORDS));
+        this._drawCountBuffer ??= bound(new StorageGPUBuffer(1, GPUBufferUsage.COPY_SRC));
+        this._meshMetadataBuffer = bound(new StorageGPUBuffer(this._capacity * GPUCullSystem.STRIDE));
+        this._visibilityBuffer = bound(new StorageGPUBuffer(this._capacity, GPUBufferUsage.COPY_SRC));
+        this._drawCmdsBuffer = bound(new StorageGPUBuffer(this._capacity * 5, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC));
 
-            this._meshMetadataBuffer = new StorageGPUBuffer(this._capacity * GPUCullSystem.STRIDE);
-            this._compute.setStorageBuffer('meshes', this._meshMetadataBuffer);
+        this._compute.setUniformBuffer('cullSettings', this._settingsBuffer);
+        this._compute.setStorageBuffer('meshes', this._meshMetadataBuffer);
+        this._compute.setStorageBuffer('visibility', this._visibilityBuffer);
+        this._compute.setStorageBuffer('drawCmds', this._drawCmdsBuffer);
+        this._compute.setStorageBuffer('drawCount', this._drawCountBuffer);
+        this._compute.workerSizeX = Math.max(1, Math.ceil(this._capacity / 64));
+        this._compute.workerSizeY = 1;
+        this._compute.workerSizeZ = 1;
+    }
 
-            this._visibilityBuffer = new StorageGPUBuffer(this._capacity);
-            this._compute.setStorageBuffer('visibility', this._visibilityBuffer);
-
-            // 5 u32 per draw cmd
-            this._drawCmdsBuffer = new StorageGPUBuffer(this._capacity * 5);
-            this._compute.setStorageBuffer('drawCmds', this._drawCmdsBuffer);
-
-            // Single u32 atomic counter
-            this._drawCountBuffer = new StorageGPUBuffer(1);
-            this._compute.setStorageBuffer('drawCount', this._drawCountBuffer);
-
-            // Hi-Z pyramid binding — bind even when occlusion is off so
-            // shader has a valid handle. RTResourceMap may not have the
-            // texture yet on the very first frame; bind a 1×1 placeholder
-            // when missing.
-            const hiz = RTResourceMap.getTexture(this._ctx, '_HiZPyramid');
-            if (hiz) {
-                this._compute.setSamplerTexture('hizPyramid', hiz);
-            }
-
-            this._compute.workerSizeX = Math.max(1, Math.ceil(this._capacity / 64));
-            this._compute.workerSizeY = 1;
-            this._compute.workerSizeZ = 1;
+    /** Stage the metadata of every draw of a node; returns the number of slots written. */
+    private _writeMetadata(slot: number, node: RenderNode): number {
+        const f32 = this._stagingF32!, u32 = this._stagingU32!;
+        // World-space AABB; Entity.bound re-transforms it when the transform changed.
+        const bound = node.object3D.bound;
+        let bMin: { x: number, y: number, z: number } = bound?.min, bMax: { x: number, y: number, z: number } = bound?.max;
+        // A bound that is missing, inverted (empty) or not finite can not be trusted to
+        // reject the mesh: give it a box no plane can exclude.
+        if (!bMin || !bMax || !(bMin.x <= bMax.x && bMin.y <= bMax.y && bMin.z <= bMax.z)
+            || !Number.isFinite(bMin.x + bMin.y + bMin.z + bMax.x + bMax.y + bMax.z)) {
+            bMin = GPUCullSystem.UNBOUNDED_MIN; bMax = GPUCullSystem.UNBOUNDED_MAX;
         }
+        const matrixIndex = node.object3D.transform._worldMatrix.index;
+        const enabled = node.enable && node.transform.enable && !node.isDestroyed ? 1 : 0;
+        const subGeometries = node.geometry.subGeometries;
+        const draws = GPUCullSystem.drawsOf(node);
+        for (let i = 0; i < draws; i++) {
+            // Same sub-geometry / lod selection as RenderNode.renderPass2.
+            const sub = i >= subGeometries.length ? subGeometries[0] : subGeometries[i];
+            const lod = sub?.lodLevels?.[node.lodLevel];
+            const base = (slot + i) * GPUCullSystem.STRIDE;
+            f32[base + 0] = bMin.x; f32[base + 1] = bMin.y; f32[base + 2] = bMin.z;
+            u32[base + 3] = matrixIndex;
+            f32[base + 4] = bMax.x; f32[base + 5] = bMax.y; f32[base + 6] = bMax.z;
+            u32[base + 7] = lod?.indexCount ?? 0;
+            u32[base + 8] = lod?.indexStart ?? 0;
+            u32[base + 9] = 0;      // baseVertex
+            u32[base + 10] = 1;     // instanceCount
+            u32[base + 11] = lod ? enabled : 0;
+        }
+        return draws;
+    }
 
-        // Push current metadata to GPU.
-        this._meshMetadataBuffer!.setFloat32Array('data', this._staging!);
-        this._meshMetadataBuffer!.apply();
+    /** Dispatch the cull compute pass for the slots staged by {@link sync}. */
+    public execute(camera: Camera3D): void {
+        if (this._slotCount === 0 || !this._compute) return;
+        const ctx = this._ctx;
+        const queue = ctx.device.queue;
 
-        // Build settings: extract 6 frustum planes from camera view-proj.
-        // Camera3D exposes `frustum` which is updated each frame by the
-        // collect path; planes are in `view.camera.frustum.planes`.
-        const planes = (view.camera as any).frustum?.planes;
+        queue.writeBuffer(this._meshMetadataBuffer!.buffer, 0, this._staging!, 0, this._slotCount * GPUCullSystem.STRIDE * 4);
+
+        // Camera3D keeps `frustum.planes` (xyz = inward normal, w = offset) current.
+        const planes = camera.frustum.planes;
         for (let p = 0; p < 6; p++) {
-            const plane = planes ? planes[p] : null;
-            const nx = plane?.normal?.x ?? 0;
-            const ny = plane?.normal?.y ?? 0;
-            const nz = plane?.normal?.z ?? 0;
-            const d  = plane?.distance ?? 0;
-            this._settingsBuffer!.setFloat(`frustumPlanes[${p}].x`, nx);
-            this._settingsBuffer!.setFloat(`frustumPlanes[${p}].y`, ny);
-            this._settingsBuffer!.setFloat(`frustumPlanes[${p}].z`, nz);
-            this._settingsBuffer!.setFloat(`frustumPlanes[${p}].w`, d);
+            const plane = planes[p];
+            this._settingsF32[p * 4 + 0] = plane.x;
+            this._settingsF32[p * 4 + 1] = plane.y;
+            this._settingsF32[p * 4 + 2] = plane.z;
+            this._settingsF32[p * 4 + 3] = plane.w;
         }
-        // viewProj for Hi-Z screen-space projection (also kept around
-        // when occlusion is off — shader cost is negligible).
-        this._viewProj.multiplyMatrices(view.camera.projectionMatrix, view.camera.viewMatrix);
-        this._settingsBuffer!.setMatrix('viewProj', this._viewProj);
+        this._settingsU32[24] = this._slotCount;
+        queue.writeBuffer(this._settingsBuffer!.buffer, 0, this._settings);
+        queue.writeBuffer(this._drawCountBuffer!.buffer, 0, this._zero);
 
-        this._settingsBuffer!.setFloat('meshCount', this._meshCount);
-        // Hi-Z occlusion is gated; without a bound pyramid we keep it off.
-        const hiz = RTResourceMap.getTexture(this._ctx, '_HiZPyramid');
-        const useHiZNow = this._useHiZ && !!hiz;
-        this._settingsBuffer!.setFloat('useHiZ', useHiZNow ? 1 : 0);
-        this._settingsBuffer!.setFloat('hiZMipCount', hiz ? Math.max(1, Math.floor(Math.log2(Math.max(hiz.width, hiz.height))) + 1) : 1);
-        this._settingsBuffer!.setFloat('_pad1', 0);
-        const [sw, sh] = this._ctx.presentationSize;
-        this._settingsBuffer!.setFloat('screenSize.x', sw);
-        this._settingsBuffer!.setFloat('screenSize.y', sh);
-        this._settingsBuffer!.setFloat('_pad2.x', 0);
-        this._settingsBuffer!.setFloat('_pad2.y', 0);
-        this._settingsBuffer!.apply();
-
-        // Reset atomic counter to zero before the dispatch.
-        // (StorageGPUBuffer doesn't expose a "clear to zero" — write a
-        // single u32 view from a typed array.)
-        const zeros = new Uint32Array([0]);
-        ctx.device.queue.writeBuffer(this._drawCountBuffer!.buffer, 0, zeros);
-
-        // Dispatch.
         const gpu = ctx.gpuContext;
         const command = gpu.beginCommandEncoder();
-        gpu.computeCommand(command, [this._compute!]);
+        gpu.computeCommand(command, [this._compute]);
         gpu.endCommandEncoder(command);
+        this._camera = camera;
     }
-}
 
-/** Reinterpret the bits of a u32 as f32. WebGPU `bitcast<f32>(u32)` on
- *  the shader side; this mirror is needed because StorageGPUBuffer
- *  takes Float32 — we can't write a u32 directly. */
-function bitcastU32ToF32(u: number): number {
-    const buf = new ArrayBuffer(4);
-    new Uint32Array(buf)[0] = u >>> 0;
-    return new Float32Array(buf)[0];
+    /** Release the GPU buffers. */
+    public destroy(): void {
+        for (const b of [this._meshMetadataBuffer, this._visibilityBuffer, this._drawCmdsBuffer, this._drawCountBuffer, this._settingsBuffer]) {
+            b?.destroy();
+        }
+        this._meshMetadataBuffer = this._visibilityBuffer = this._drawCmdsBuffer = this._drawCountBuffer = null;
+        this._settingsBuffer = null;
+        this._compute = null;
+        this._syncId++;
+        this._capacity = this._slotCount = 0;
+        this._camera = null;
+    }
 }

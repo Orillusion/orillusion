@@ -9,6 +9,8 @@ import { BeginPassOptions, RenderGraphRenderTarget } from '../RenderGraphRenderT
 import { buildOpBundles, dependOnIfRegistered } from './_helpers';
 import { ClusterLightingPass, CLUSTER_LIGHTING_BUFFER } from './ClusterLightingPass';
 import { MAIN_COLOR_RT } from './GBufferResourcePass';
+import { GPUCullPass } from './GPUCullPass';
+import { GPUCullSystem } from '../../cull/GPUCullSystem';
 import { MAIN_SHADOW_MAP } from './ShadowPass';
 import { POINT_SHADOW_CUBE_ARRAY } from './PointShadowPass';
 import { REFLECTION_CUBE_MAP } from './ReflectionPass';
@@ -179,6 +181,11 @@ export class ColorPass extends RenderGraphPass {
             // Safe for ColorPass because `transmissionFilter='exclude'`
             // already filters out glass / transmission materials —
             // splitTexture is only set on those.
+            // With `setting.render.gpuCull`, nodes that GPUCullPass gave a slot
+            // are drawn with drawIndexedIndirect (see RenderNode.renderPass2).
+            // The hook is cleared right after: the pass state is shared with
+            // the transparent halves, which keep the direct draw path.
+            passState.gpuCull = this._getGPUCull(view);
             drawNodesEncoder(
                 view,
                 encoder,
@@ -187,10 +194,18 @@ export class ColorPass extends RenderGraphPass {
                 cluster,
                 { transmissionFilter: 'exclude', passType: this._passType },
             );
+            passState.gpuCull = null;
         }
 
         this._target.endPass(ctx, opened);
         this._passState = null;
+    }
+
+    /** The view's GPU cull system when `setting.render.gpuCull` registered
+     *  {@link GPUCullPass}, else null. Override to return null to keep a
+     *  ColorPass variant on direct draws. */
+    protected _getGPUCull(view: View3D): GPUCullSystem | null {
+        return view.renderGraph?.getPass<GPUCullPass>('GPUCullPass')?.system ?? null;
     }
 
     protected _getCluster(view: View3D): ClusterLightingBuffer | undefined {

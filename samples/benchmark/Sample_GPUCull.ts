@@ -1,0 +1,102 @@
+import { GUIHelp } from '@orillusion/debug/GUIHelp';
+import { Stats } from '@orillusion/stats'
+import { Engine3D, Scene3D, CameraUtil, HoverCameraController, Object3D, MeshRenderer, LitMaterial, DirectLight, View3D, Color, SphereGeometry, GPUCullPass, SkyRenderer, SolidColorSky } from '@orillusion/core';
+
+// GPU-driven frustum culling benchmark: a large field of high-poly spheres around the
+// camera, most of them outside the view. Compare
+//   ?gpuCull=1  (default) GPUCullPass + drawIndexedIndirect, culled meshes cost no vertex work
+//   ?gpuCull=0  every mesh is submitted and clipped by the GPU
+// Other parameters: ?count=20000 (number of spheres), ?segments=48 (sphere tessellation).
+export class Sample_GPUCull {
+    scene: Scene3D;
+    info = { gpuCull: '', meshes: 0, visible: 0, triangles: '' };
+
+    async run() {
+        const query = new URLSearchParams((window.parent ?? window).location.search);
+        const gpuCull = query.get('gpuCull') !== '0';
+        const count = Number(query.get('count') ?? 20000);
+        const segments = Number(query.get('segments') ?? 48);
+
+        const engine = await Engine3D.init({
+            setting: {
+                pick: { enable: false },
+                shadow: { enable: false },
+                render: { gpuCull },
+            },
+        });
+
+        this.scene = new Scene3D();
+        this.scene.addComponent(Stats);
+        this.scene.addComponent(SkyRenderer).map = new SolidColorSky(new Color(0.5, 0.65, 0.9, 1), engine.context3D);
+
+        const camera = CameraUtil.createCamera3D(null, this.scene);
+        camera.perspective(60, engine.aspect, 1, 3000);
+        // The camera sits in the middle of the field, so only about 1/8 of it is in view.
+        camera.object3D.addComponent(HoverCameraController).setCamera(30, -10, 5);
+
+        const lightObj = new Object3D();
+        lightObj.rotationX = 45; lightObj.rotationY = 60;
+        lightObj.addComponent(DirectLight).intensity = 3;
+        this.scene.addChild(lightObj);
+
+        const view = new View3D();
+        view.scene = this.scene;
+        view.camera = camera;
+        engine.startRenderView(view);
+
+        // One geometry, a few materials: the cost is in the vertices, not in state changes.
+        const geometry = new SphereGeometry(1.2, segments, segments);
+        const colors = [[0.9, 0.35, 0.25], [0.3, 0.75, 0.4], [0.25, 0.5, 0.9], [0.9, 0.75, 0.25]];
+        const materials = colors.map(c => {
+            const m = new LitMaterial();
+            m.baseColor = new Color(c[0], c[1], c[2], 1);
+            m.roughness = 0.5; m.metallic = 0.1;
+            return m;
+        });
+        const side = Math.ceil(Math.cbrt(count)), spacing = 6;
+        for (let i = 0; i < count; i++) {
+            const o = new Object3D();
+            const mr = o.addComponent(MeshRenderer);
+            mr.geometry = geometry;
+            mr.material = materials[i % materials.length];
+            mr.castShadow = false;
+            o.x = ((i % side) - side / 2 + 0.5) * spacing;
+            o.y = ((Math.floor(i / side) % side) - side / 2 + 0.5) * spacing;
+            o.z = (Math.floor(i / (side * side)) - side / 2 + 0.5) * spacing;
+            this.scene.addChild(o);
+        }
+
+        this.info.gpuCull = gpuCull ? 'on' : 'off (add ?gpuCull=1)';
+        this.info.meshes = count;
+        this.info.triangles = `${(geometry.subGeometries[0].lodLevels[0].indexCount / 3 * count / 1e6).toFixed(1)} M in the scene`;
+        GUIHelp.init();
+        GUIHelp.addFolder('GPU cull');
+        GUIHelp.add(this.info, 'gpuCull');
+        GUIHelp.add(this.info, 'meshes');
+        GUIHelp.add(this.info, 'triangles');
+        if (gpuCull) GUIHelp.add(this.info, 'visible').listen();
+        GUIHelp.open();
+        GUIHelp.endFolder();
+
+        if (gpuCull) this.watchVisible(engine, view);
+    }
+
+    /** Read the visible-draw counter back twice a second for the GUI. */
+    private watchVisible(engine: Engine3D, view: View3D) {
+        const device = engine.context3D.device;
+        const staging = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        let busy = false;
+        setInterval(async () => {
+            const counter = view.renderGraph?.getPass<GPUCullPass>('GPUCullPass')?.system?.drawCountBuffer;
+            if (busy || !counter || engine.context3D.lost) return;
+            busy = true;
+            const encoder = device.createCommandEncoder();
+            encoder.copyBufferToBuffer(counter.buffer, 0, staging, 0, 4);
+            device.queue.submit([encoder.finish()]);
+            await staging.mapAsync(GPUMapMode.READ);
+            this.info.visible = new Uint32Array(staging.getMappedRange())[0];
+            staging.unmap();
+            busy = false;
+        }, 500);
+    }
+}

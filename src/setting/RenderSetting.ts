@@ -28,15 +28,19 @@ export type RenderSetting = {
     zPrePass: boolean;
     useLogDepth: boolean;
     useCompressGBuffer: boolean;
-    /** GPU-driven culling — when true, frustum + (when paired with
-     *  Hi-Z) occlusion tests run on the GPU per mesh instance and
-     *  produce a `drawIndexedIndirect` arg buffer. The compute pass
-     *  is fully implemented in `GPUCullPass` / `GPUFrustumCull_cs`;
-     *  what's still skeleton is the `drawNodes` consumer
-     *  (`_transparentDraw.ts`, driven by `ColorPass`) that actually
-     *  issues the indirect call (the existing per-node iteration
-     *  coexists). Flip this on AND open the integration in `drawNodes`
-     *  to get the 5-20× perf win. */
+    /** GPU-driven frustum culling. When true, `GPUCullPass` tests every
+     *  non-instanced mesh's world AABB against the camera frustum in a
+     *  compute pass and writes one indirect draw command per mesh;
+     *  `ColorPass` then draws its opaque meshes with `drawIndexedIndirect`,
+     *  and the GPU skips the culled ones (`instanceCount = 0`).
+     *
+     *  This saves the vertex work of off-screen meshes, not draw calls: the
+     *  CPU still records one draw per mesh, plus a per-mesh bound upload, and
+     *  indirect draws cost the browser more to validate than direct ones. It
+     *  pays off for scenes whose cost is in geometry (20k spheres of 4.6k
+     *  triangles, most outside the view: 95 -> 53 ms per frame) and loses for many
+     *  cheap meshes (20k boxes: 39 -> 50 ms). See samples/benchmark
+     *  Sample_GPUCull. Default false. */
     gpuCull?: boolean;
     /** Per-object motion vectors. When true, the engine keeps a copy of the
      *  previous frame's model matrices and MotionVectorPass draws every
