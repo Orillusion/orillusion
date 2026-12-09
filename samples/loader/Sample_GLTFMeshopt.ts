@@ -38,7 +38,7 @@ class Sample_GLTFMeshopt {
 
         const floor = new Object3D();
         const fm = floor.addComponent(MeshRenderer);
-        fm.geometry = new BoxGeometry(80, 1, 80);
+        fm.geometry = new BoxGeometry(40, 1, 40);
         const mat = new LitMaterial(); mat.baseColor = new Color(0.5, 0.5, 0.52); mat.roughness = 0.9; mat.metallic = 0;
         fm.material = mat; fm.castShadow = false;
         floor.y = -5;
@@ -47,12 +47,12 @@ class Sample_GLTFMeshopt {
         const plain = await buildMeshoptDemoGLB(false, 64);
         const packed = await buildMeshoptDemoGLB(true, 64);
         const meshes = await engine.res.loadGltf(URL.createObjectURL(packed.blob));
-        meshes.z = -5;
+        meshes.y = 1; meshes.z = -7;
         scene.addChild(meshes);
 
         const instancing = await buildInstancingDemoGLB({ columns: 12, rows: 4, instanced: true, meshopt: true });
         const instances = await engine.res.loadGltf(URL.createObjectURL(instancing.blob));
-        instances.z = 3;
+        instances.z = 4;
         scene.addChild(instances);
 
         const view = new View3D();

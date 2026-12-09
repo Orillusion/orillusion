@@ -8,6 +8,7 @@ export let ZPassShader_vs: string = /*wgsl*/ `
     #include "GlobalUniform"
     #include "MathShader"
     #include "VertexAttributes"
+    #include "InstanceUniform"
 
     struct VertexOutput {
         @location(auto) vID: f32 ,
@@ -35,7 +36,12 @@ export let ZPassShader_vs: string = /*wgsl*/ `
 
     @vertex
     fn main(vertex: VertexAttributes) -> VertexOutput {
-        worldMatrix = models.matrix[vertex.index];
+        #if USE_INSTANCEDRAW
+            // instance i of an InstanceDrawComponent group -> its model matrix
+            worldMatrix = models.matrix[instanceDrawID.matrixIDs[vertex.index]];
+        #else
+            worldMatrix = models.matrix[vertex.index];
+        #endif
 
         var vertexPosition = vertex.position;
         var vertexNormal = vertex.normal;

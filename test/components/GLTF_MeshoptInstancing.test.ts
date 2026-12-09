@@ -1,6 +1,6 @@
 import { test, expect, end } from '../util'
 import {
-    BoundingBox, CameraUtil, DirectLight, EXT_mesh_gpu_instancing, EXT_meshopt_compression, InstanceDrawComponent, MeshRenderer, Object3D, Scene3D, Vector3, View3D,
+    BoundingBox, BoxGeometry, CameraUtil, DirectLight, LitMaterial, EXT_mesh_gpu_instancing, EXT_meshopt_compression, InstanceDrawComponent, MeshRenderer, Object3D, Scene3D, Vector3, View3D,
 } from '@orillusion/core';
 import { MeshoptEncoder } from '@orillusion/meshopt/meshopt_encoder.module';
 import { buildInstancingDemoGLB, buildMeshoptDemoGLB, sphereData } from '@samples/utils/MeshoptGLBBuilder';
@@ -226,7 +226,13 @@ await test('instancing: one holder with count × primitives instances sharing ge
     expect(holder.entityChildren.length).tobe(instInfo.count * instInfo.primitives);
     expect(new Set(mrs.map(m => m.geometry)).size).tobe(instInfo.primitives);
     expect(new Set(mrs.map(m => m.material)).size).tobe(instInfo.primitives);
-    expect(instRoot.getComponentsInChild(MeshRenderer).length).tobe(mrs.length);
+    // plus the plain node that uses the same mesh
+    const single = (instRoot.getChildByName('Single') as Object3D).getComponentsInChild(MeshRenderer);
+    expect(single.length).tobe(instInfo.primitives);
+    expect(instRoot.getComponentsInChild(MeshRenderer).length).tobe(mrs.length + single.length);
+    // same geometry, but the instances draw with their own copy of the material
+    expect(single.every(m => mrs.some(i => i.geometry === m.geometry))).tobe(true);
+    expect(single.some(m => mrs.some(i => i.material === m.material))).tobe(false);
 })
 
 await test('instancing: every instance has the world matrix node × T × R × S', async () => {
@@ -301,6 +307,53 @@ await test('instancing + meshopt: ROTATION stored as filtered int16 quaternions'
     under(worstQ, 1e-5, 'rotation max (1 - |dot|)');
     under(worstT, 1e-6, 'translation error');
     under(worstS, 1e-6, 'scale error');
+})
+
+engine.dispose();          // the next test brings its own engine, with shadows
+
+await test('instancing: shadows and the depth prepass use the instance transforms', async () => {
+    // Directional shadows on a floor behind the grid; the z-prepass is on by default.
+    const shadowEngine = await createVisualEngine({ shadow: { enable: true, shadowBound: 40, shadowSize: 1024 } });
+    try {
+        const shadowScene = new Scene3D();
+        const shadowView = new View3D();
+        shadowView.scene = shadowScene;
+        shadowView.camera = CameraUtil.createCamera3DObject(shadowScene, 'camera');
+        shadowView.camera.perspective(50, 320 / 180, 0.1, 100);
+        shadowView.camera.lookAt(new Vector3(0, 3, 12), new Vector3(0, 0, 0));
+        const lightObj = new Object3D();
+        lightObj.rotationX = 40; lightObj.rotationY = 150;
+        const light = lightObj.addComponent(DirectLight);
+        light.intensity = 4; light.castShadow = true;
+        shadowScene.addChild(lightObj);
+        const floor = new Object3D();
+        const fm = floor.addComponent(MeshRenderer);
+        fm.geometry = new BoxGeometry(60, 0.2, 60);
+        fm.material = new LitMaterial();
+        fm.castShadow = false;
+        floor.y = -3.2;
+        shadowScene.addChild(floor);
+        shadowEngine.startRenderView(shadowView);
+        const shadowShot = async (root: Object3D | null) => {
+            if (root) shadowScene.addChild(root);
+            await settle(shadowEngine, 30);
+            const grid = await captureGrid(shadowEngine, shadowView, 32, 18);
+            if (root) shadowScene.removeChild(root);
+            await settle(shadowEngine, 2);
+            return grid;
+        };
+        const load = async (instanced: boolean) => shadowEngine.res.loadGltf(URL.createObjectURL((await buildInstancingDemoGLB({ instanced })).blob));
+        const bare = await shadowShot(null);
+        const flat = await shadowShot(await load(false));
+        const inst = await shadowShot(await load(true));
+        over(compareGrids(bare, flat).max, 0.1, 'difference the models make');
+        // Compared cell by cell: a shadow or a depth footprint in the wrong place shows up as
+        // a large difference somewhere, wherever it lands.
+        under(compareGrids(flat, inst).max, 0.03, 'render difference instanced vs one node per instance, with shadows');
+        under(compareGrids(flat, inst).mean, 0.003, 'mean render difference, with shadows');
+    } finally {
+        shadowEngine.dispose();
+    }
 })
 
 EXT_meshopt_compression.dispose();

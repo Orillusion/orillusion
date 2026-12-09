@@ -260,7 +260,9 @@ export interface InstancingDemoOptions {
 /**
  * A grid of `columns × rows` copies of a two-primitive mesh (a box with a
  * small sphere on top), each with its own translation, rotation and
- * non-uniform scale, under a node that is itself moved and rotated.
+ * non-uniform scale, under a node that is itself moved and rotated. One more
+ * plain node (`Single`) uses the same mesh, and so the same materials,
+ * without instancing.
  */
 export async function buildInstancingDemoGLB(options: InstancingDemoOptions = {}): Promise<InstancingDemoInfo> {
     const { columns = 6, rows = 3, instanced = true, meshopt = false } = options;
@@ -316,6 +318,8 @@ export async function buildInstancingDemoGLB(options: InstancingDemoOptions = {}
             });
         }
     }
+    json.scenes[0].nodes.push(json.nodes.length);
+    json.nodes.push({ name: 'Single', mesh: 0, translation: [0, 3.6, 0], scale: [1.6, 1.6, 1.6] });
     const blob = w.finish(json, used, used);
     return { blob, count, translation, rotation, scale, nodeTranslation, nodeRotation, primitives: 2 };
 }

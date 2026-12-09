@@ -29,7 +29,7 @@ export type GLTFInstancing = {
  *
  * The instances become children of an `InstanceDrawComponent` holder under
  * the node, one `Object3D` per instance and primitive, all sharing the
- * primitive's geometry and material; the holder draws each primitive with a
+ * primitive's geometry and a copy of its material; the holder draws each primitive with a
  * single instanced draw call. Instance transforms stay editable through the
  * instance objects; the holder's bound is computed once, from the loaded
  * transforms.
@@ -87,6 +87,10 @@ export class EXT_mesh_gpu_instancing {
         const min = new Vector3(Infinity, Infinity, Infinity), max = new Vector3(-Infinity, -Infinity, -Infinity);
         for (const model of models) {
             const source = model.getComponent(MeshRenderer);
+            // Instanced drawing switches the material's shaders to the
+            // instanced variant. The glTF material may also be on meshes that
+            // are not instanced, so the instances get a copy of their own.
+            source.materials = source.materials.map(m => m.clone());
             // farthest the geometry reaches from its origin, whatever the rotation
             const b = source.geometry.bounds;
             const reach = Math.hypot(
