@@ -12,17 +12,14 @@ import { GetComponentClass } from "../../../util/SerializeDecoration";
 import { ParserBase } from "../ParserBase";
 import { ParserFormat } from "../ParserFormat";
 import { PrefabAvatarParser } from "./PrefabAvatarParser";
+import { registerPrefabClasses } from "./PrefabClassRegistry";
 import { PrefabMaterialParser } from "./PrefabMaterialParser";
 import { PrefabMeshParser } from "./PrefabMeshParser";
 import { PrefabTextureParser } from "./PrefabTextureParser";
-import { LitSSSShader } from "./mats/shader/LitSSSShader";
-import { LitShader } from "./mats/shader/LitShader";
 import { PrefabAvatarData } from "./prefabData/PrefabAvatarData";
 import { PrefabNode } from "./prefabData/PrefabNode";
 import { ValueParser } from "./prefabData/ValueParser";
 
-LitShader;
-LitSSSShader;
 /**
  * Top-level parser for the Orillusion prefab (`.prefab`) binary format. It
  * drives the sub-parsers in order (textures, avatars, meshes, materials, node
@@ -50,6 +47,7 @@ export class PrefabParser extends ParserBase {
      * @param buffer the raw prefab binary buffer.
      */
     public async parseBuffer(buffer: ArrayBuffer) {
+        registerPrefabClasses();
         this.avatarDic = {};
 
         // Stash ctx for deep-lookup helpers (ValueParser) that can't easily

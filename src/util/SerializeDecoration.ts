@@ -89,7 +89,7 @@ export function RegisterComponent(cls: Function, key?: string, p1?, p2?, p3?): a
 
 export function GetComponentClass(name: string) {
     let coms = window['__Component__'];
-    if (coms[name]) {
+    if (coms && coms[name]) {
         return coms[name];
     }
     return null;
@@ -105,7 +105,7 @@ export function RegisterShader(cls: Function, key?: string, p1?, p2?, p3?): any 
 
 export function GetShader(name: string) {
     let coms = window['__shader__'];
-    if (coms[name]) {
+    if (coms && coms[name]) {
         return coms[name];
     }
     return null;

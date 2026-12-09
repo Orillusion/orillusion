@@ -5,11 +5,11 @@
     "description": "Orillusion WebGPU Engine",
     "type": "module",
     "main": "./dist/orillusion.umd.js",
-    "module": "./dist/orillusion.es.js",
+    "module": "./dist/es/index.js",
     "exports": {
         ".": {
             "types": "./dist/types/index.d.ts",
-            "import": "./dist/orillusion.es.js",
+            "import": "./dist/es/index.js",
             "require": "./dist/orillusion.umd.js"
         },
         "./dev": {
@@ -20,6 +20,7 @@
         "./dist/*": "./dist/*"
     },
     "types": "./dist/types/index.d.ts",
+    "sideEffects": false,
     "files": [
         "dist"
     ],
@@ -42,6 +43,7 @@
         "build:atmosphere": "cd packages/atmosphere && npm run build",
         "build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json && find src -name \"*.d.ts\" | while read file; do mkdir -p dist/$(dirname \"$file\"); cp \"$file\" dist/\"$file\"; done && mv dist/src dist/types",
         "minify": "node scripts/minify.mjs",
+        "size": "node scripts/bundle-size.mjs",
         "test": "electron test/ci/main.js",
         "test:visual": "TEST_FILTER=visual electron test/ci/main.js",
         "test:visual:update": "UPDATE_BASELINES=1 TEST_FILTER=visual electron test/ci/main.js",
