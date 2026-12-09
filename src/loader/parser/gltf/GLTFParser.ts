@@ -158,7 +158,7 @@ export class GLTFParser extends ParserBase {
             let binArray = []
             for (let i = 0; i < this._gltf.buffers.length; i++) {
                 const element = this._gltf.buffers[i];
-                if (element.uri.substring(0, 5) !== 'data:') {
+                if (element.uri && element.uri.substring(0, 5) !== 'data:') {
                     let url = StringUtil.parseUrl(this.baseUrl, element.uri)
                     if (this.loaderFunctions?.onUrl)
                         url = await this.loaderFunctions.onUrl(url)
