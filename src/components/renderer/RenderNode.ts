@@ -248,7 +248,9 @@ export class RenderNode extends ComponentBase {
     }
 
     public onDisable(): void {
-        this._enable = false;
+        // `_enable` is left alone: this also runs when the object is taken out
+        // of the scene, and a renderer disabled here would not be registered
+        // again when the object is added back (#381).
         EntityCollect.instance.removeRenderNode(this.transform.scene3D, this);
         super.onDisable?.();
     }
