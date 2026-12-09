@@ -1,3 +1,5 @@
+import { OptionalPasses } from '../gfx/renderJob/graph/OptionalPasses';
+import { DecalShadowVolumePass } from '../gfx/renderJob/graph/passes/DecalShadowVolumePass';
 import { Object3D } from '../core/entities/Object3D';
 import { Texture } from '../gfx/graphics/webGpu/core/texture/Texture';
 import { Color } from '../math/Color';
@@ -75,3 +77,6 @@ export class DecalComponent extends ComponentBase {
         if (param?.maxAngleDeg !== undefined) this.maxAngleDeg = param.maxAngleDeg;
     }
 }
+
+// The pass `setting.render.decals` adds to the render graph comes with this component.
+OptionalPasses.register('decals', () => ({ DecalShadowVolumePass }));

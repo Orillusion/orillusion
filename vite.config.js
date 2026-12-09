@@ -117,8 +117,9 @@ export default defineConfig(option => ({
         },
         rollupOptions: {
             output: [
-                { format: 'es', entryFileNames: 'orillusion.es.max.js' },
-                { format: 'umd', name: 'Orillusion', entryFileNames: 'orillusion.umd.max.js' },
+                // single files: the loaders that the source imports on demand are part of them
+                { format: 'es', entryFileNames: 'orillusion.es.max.js', inlineDynamicImports: true },
+                { format: 'umd', name: 'Orillusion', entryFileNames: 'orillusion.umd.max.js', inlineDynamicImports: true },
                 // One file per source module: with `sideEffects: false` in
                 // package.json an application bundler keeps only the modules
                 // it reaches. This is what `import '@orillusion/core'` resolves to.

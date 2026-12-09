@@ -1,8 +1,6 @@
 import { View3D } from '../../../core/View3D';
 import { ClusterLightingPass } from '../graph/passes/ClusterLightingPass';
 import { ColorPass } from '../graph/passes/ColorPass';
-import { DecalShadowVolumePass } from '../graph/passes/DecalShadowVolumePass';
-import { FluidPass } from '../graph/passes/FluidPass';
 import { GBufferResourcePass } from '../graph/passes/GBufferResourcePass';
 import { GIPass } from '../graph/passes/GIPass';
 import { GPUCullPass } from '../graph/passes/GPUCullPass';
@@ -15,7 +13,6 @@ import { PreDepthPass } from '../graph/passes/PreDepthPass';
 import { ReflectionPass } from '../graph/passes/ReflectionPass';
 import { SceneCapturePass } from '../graph/passes/SceneCapturePass';
 import { SceneColorPyramidPass } from '../graph/passes/SceneColorPyramidPass';
-import { SceneLinearDepthPass } from '../graph/passes/SceneLinearDepthPass';
 import { ShadowPass } from '../graph/passes/ShadowPass';
 import { SkyPass } from '../graph/passes/SkyPass';
 import { SortedTransparentPass } from '../graph/passes/SortedTransparentPass';
@@ -24,9 +21,7 @@ import { TransparentDualDepthPeelingPass } from '../graph/passes/TransparentDual
 import { TransparentDualDepthPeelingResolvePass } from '../graph/passes/TransparentDualDepthPeelingResolvePass';
 import { TransparentOITPass } from '../graph/passes/TransparentOITPass';
 import { TransparentResolvePass } from '../graph/passes/TransparentResolvePass';
-import { UnderwaterPass } from '../graph/passes/UnderwaterPass';
-import { CausticsPass } from '../graph/passes/CausticsPass';
-import { WaterSimulationPass } from '../graph/passes/WaterSimulationPass';
+import { OptionalPasses } from '../graph/OptionalPasses';
 import { RendererJob } from './RendererJob';
 
 /**
@@ -52,8 +47,12 @@ export class ForwardRendererJob extends RendererJob {
         const useOIT = !!(setting.render as any).useOIT;
         const useGPUCull = !!(setting.render as any).gpuCull;
         const useDecals = !!(setting.render as any).decals;
-        const useWater = !!setting.render.water;
-        const useFluid = !!setting.render.fluid;
+        // Opt-in features bring their own passes (see OptionalPasses): they
+        // are registered by the feature's component, and absent from an
+        // application that does not use it.
+        const water = setting.render.water ? OptionalPasses.get('water', 'WaterRenderer') : null;
+        const fluid = setting.render.fluid ? OptionalPasses.get('fluid', 'FluidRenderer') : null;
+        const decals = useDecals ? OptionalPasses.get('decals', 'DecalComponent') : null;
 
         // Cluster lighting — runs first so downstream passes can
         // sample _ClusterLightingBuffer.
@@ -110,8 +109,8 @@ export class ForwardRendererJob extends RendererJob {
 
         // Simulated water (FFT waves, interactive ripples), stepped before the
         // passes that draw or sample it (opt-in via `setting.render.water`).
-        if (useWater) {
-            this.graph.add(WaterSimulationPass);
+        if (water) {
+            this.graph.add(water.WaterSimulationPass);
         }
 
         // Main color pass. Reads cluster + shadow + reflection inputs +
@@ -129,8 +128,8 @@ export class ForwardRendererJob extends RendererJob {
 
         // Sunlight caustics under water surfaces, on the opaque scene before
         // the pyramid captures it (opt-in via `setting.render.water`).
-        if (useWater) {
-            this.graph.add(CausticsPass);
+        if (water) {
+            this.graph.add(water.CausticsPass);
         }
 
         // Scene color pyramid snapshot for transmission / refraction.
@@ -138,8 +137,8 @@ export class ForwardRendererJob extends RendererJob {
 
         // Linear depth of the opaque scene for water (sampled by its material
         // in the transmission pass, while the depth texture is attached).
-        if (useWater) {
-            this.graph.add(SceneLinearDepthPass);
+        if (water) {
+            this.graph.add(water.SceneLinearDepthPass);
         }
 
         // Transmission split: opaque-with-transmission deferred to
@@ -152,14 +151,14 @@ export class ForwardRendererJob extends RendererJob {
         // painted) is composed by the application: exclude those meshes
         // from `ColorPass.layerMask` and draw them in a user pass
         // anchored after `DecalShadowVolumePass`.
-        if (useDecals) {
-            this.graph.add(DecalShadowVolumePass);
+        if (decals) {
+            this.graph.add(decals.DecalShadowVolumePass);
         }
 
         // Screen-space fluid — opt-in via `setting.render.fluid`. Clipped
         // by opaque depth; transparents draw over it.
-        if (useFluid) {
-            this.graph.add(FluidPass);
+        if (fluid) {
+            this.graph.add(fluid.FluidPass);
         }
 
         // Transparent half. With useOIT, sorted gets the 'sorted'
@@ -175,8 +174,8 @@ export class ForwardRendererJob extends RendererJob {
 
         // Underwater view of water surfaces — after every color write,
         // before post (opt-in via `setting.render.water`).
-        if (useWater) {
-            this.graph.add(UnderwaterPass);
+        if (water) {
+            this.graph.add(water.UnderwaterPass);
         }
 
         // Post chain (FXAA + Tonemap default; user adds more via

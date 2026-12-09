@@ -6,7 +6,9 @@
 //   node scripts/bundle-size.mjs --check       # exit 1 when an entry is over its budget
 //
 // Each entry is a tiny application; it is bundled and minified with vite and
-// the gzip size of the emitted JavaScript is reported.
+// the gzip size of the emitted JavaScript is reported: what the page loads at
+// start ("gzip") and what it fetches later, on demand ("lazy": the model
+// loaders behind `engine.res.loadGltf` and friends).
 import { build } from 'vite';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -50,7 +52,7 @@ const entries = {
         view.scene = scene;
         view.camera = camera;
         engine.startRenderView(view);
-    `, 350 * 1024],
+    `, 290 * 1024],
 };
 
 const VIRTUAL = '\0bundle-size-entry:';
@@ -71,16 +73,27 @@ for (const [name, [code, budget]] of Object.entries(entries)) {
             write: false,
             target: 'esnext',
             minify: 'esbuild',
-            rollupOptions: { input: 'entry:' + name, output: { format: 'es', inlineDynamicImports: true } },
+            rollupOptions: { input: 'entry:' + name, output: { format: 'es' } },
         },
     });
-    const outputs = (Array.isArray(result) ? result : [result]).flatMap(r => r.output).filter(o => o.type === 'chunk');
-    const js = outputs.map(o => o.code).join('\n');
-    const modules = outputs.reduce((n, o) => n + Object.values(o.modules).filter(m => m.renderedLength > 0).length, 0);
-    const gzip = gzipSync(js).length;
+    const chunks = (Array.isArray(result) ? result : [result]).flatMap(r => r.output).filter(o => o.type === 'chunk');
+    // Loaded at start: the entry chunk and everything it imports statically.
+    const byName = new Map(chunks.map(c => [c.fileName, c]));
+    const initial = new Set();
+    const visit = chunk => { if (!chunk || initial.has(chunk)) return; initial.add(chunk); chunk.imports.forEach(f => visit(byName.get(f))); };
+    chunks.filter(c => c.isEntry).forEach(visit);
+    const size = list => gzipSync(list.map(c => c.code).join('\n')).length;
+    const start = [...initial], lazy = chunks.filter(c => !initial.has(c));
+    const js = start.map(c => c.code).join('\n');
+    const modules = start.reduce((n, o) => n + Object.values(o.modules).filter(m => m.renderedLength > 0).length, 0);
+    const gzip = size(start);
     const over = gzip > budget;
     failed ||= over;
-    rows.push({ entry: name, modules, 'min (KB)': +(js.length / 1024).toFixed(1), 'gzip (KB)': +(gzip / 1024).toFixed(1), 'budget (KB)': Number.isFinite(budget) ? budget / 1024 : '-', ok: !over });
+    rows.push({
+        entry: name, modules, 'min (KB)': +(js.length / 1024).toFixed(1), 'gzip (KB)': +(gzip / 1024).toFixed(1),
+        'lazy gzip (KB)': lazy.length ? +(size(lazy) / 1024).toFixed(1) : 0,
+        'budget (KB)': Number.isFinite(budget) ? budget / 1024 : '-', ok: !over,
+    });
 }
 console.log(`@orillusion/core → ${core.replace(root + '/', '')}`);
 console.table(rows);

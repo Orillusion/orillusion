@@ -1,3 +1,8 @@
+import { OptionalPasses } from '../../gfx/renderJob/graph/OptionalPasses';
+import { CausticsPass } from '../../gfx/renderJob/graph/passes/CausticsPass';
+import { SceneLinearDepthPass } from '../../gfx/renderJob/graph/passes/SceneLinearDepthPass';
+import { UnderwaterPass } from '../../gfx/renderJob/graph/passes/UnderwaterPass';
+import { WaterSimulationPass } from '../../gfx/renderJob/graph/passes/WaterSimulationPass';
 import { GeometryBase } from '../../core/geometry/GeometryBase';
 import { View3D } from '../../core/View3D';
 import { Context3D } from '../../gfx/graphics/webGpu/Context3D';
@@ -523,3 +528,6 @@ export class WaterRenderer extends MeshRenderer {
         this.geometry = new PlaneGeometry(this._width, this._length, segW, segL);
     }
 }
+
+// The passes `setting.render.water` adds to the render graph come with this component.
+OptionalPasses.register('water', () => ({ WaterSimulationPass, CausticsPass, SceneLinearDepthPass, UnderwaterPass }));

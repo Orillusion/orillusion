@@ -43,6 +43,43 @@ await test('tree-shaken bundle: the prefab loader registers every built-in compo
     }
 })
 
+// Water, fluid and decals are opt-in, and their render passes travel with their components
+// (OptionalPasses). Turning the settings on must add the passes exactly when the application
+// uses the component.
+const OPTIONAL = ['WaterSimulationPass', 'CausticsPass', 'SceneLinearDepthPass', 'UnderwaterPass', 'FluidPass', 'DecalShadowVolumePass'];
+async function passesWithOptionalSettings(bundle: any): Promise<string[]> {
+    const canvas = document.createElement('canvas');
+    canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+    canvas.style.cssText = `position:absolute;left:0;top:0;width:${CANVAS_W}px;height:${CANVAS_H}px`;
+    document.body.appendChild(canvas);
+    const engine = await bundle.Engine3D.init({ canvasConfig: { canvas, devicePixelRatio: 1 }, setting: { render: { water: true, fluid: true, decals: true } } });
+    try {
+        const scene = new bundle.Scene3D();
+        const view = new bundle.View3D();
+        view.scene = scene;
+        view.camera = bundle.CameraUtil.createCamera3DObject(scene, 'camera');
+        view.camera.perspective(50, CANVAS_W / CANVAS_H, 0.1, 100);
+        engine.startRenderView(view);
+        await settle(engine, 5);                    // renders without errors either way
+        const graph = engine.getRenderJob(view).graph;
+        return OPTIONAL.filter(name => !!graph.getPass(name));
+    } finally {
+        engine.dispose();
+        canvas.remove();
+    }
+}
+
+await test('tree-shaken bundle without water / fluid / decal components: their settings add no passes', async () => {
+    expect((await passesWithOptionalSettings(shaken)).join()).tobe('');
+})
+
+await test('tree-shaken bundle that uses the water / fluid / decal components: their settings add the passes', async () => {
+    const featuresUrl = '/__shaken__/optional-features.js';           // a variable, so that the dev server leaves the import alone
+    const withFeatures = await import(/* @vite-ignore */ featuresUrl);
+    expect(Object.keys(withFeatures.features).length).tobe(3);
+    expect((await passesWithOptionalSettings(withFeatures)).join()).tobe(OPTIONAL.join());
+})
+
 // A software rasterizer (CI) needs several seconds per scene, and the regular visual test has
 // already rendered all of them there. Three scenes that between them use lights, shadows, post
 // effects and the glTF loader are enough to notice a module that went missing.
