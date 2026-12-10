@@ -143,3 +143,7 @@ Please make sure to read the [Contributing Guide](.github/contributing.md) befor
 ## License 
 
 Orillusion engine is released under the [MIT](https://opensource.org/licenses/MIT) license. 
+
+## Projects using Orillusion
+
+- **[Nuael Engine](https://nuael.com)** — Desktop-first game editor and ECS engine for creating 2D/3D games in a single seamless editor. Uses Orillusion as the 3D rendering layer (WebGPU) and PIXI.js for 2D. Ships as a one-click compiled desktop app (Windows exe / Linux binary). Web export is on the roadmap.
