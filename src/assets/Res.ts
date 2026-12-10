@@ -287,16 +287,18 @@ export class Res {
     }
 
     /**
-     * load a KTX2 (Basis Universal) texture. It is transcoded in a Web Worker
+     * load a KTX2 texture. A Basis Universal payload is transcoded in a Web Worker
      * to a block-compressed GPU format the device supports (ASTC / BC7 / ETC2),
-     * or to RGBA8 when it supports none. See {@link BasisTranscoder.transcoderPath}
-     * for where the transcoder is loaded from.
+     * or to RGBA8 when it supports none; see {@link BasisTranscoder.transcoderPath}
+     * for where the transcoder is loaded from. Other payloads are uploaded in
+     * their own format; see {@link KTX2Loader} for which.
      * @param url texture url
      * @param loaderFunctions callback; only `headers` and `onUrl` are used
      * @param colorSpace `'srgb'` for color maps, `'linear'` for data maps; when
      *               omitted the transfer function stored in the file decides
      * @returns a `CompressedTexture2D`, or a `CompressedTextureCube` /
-     *          `CompressedTexture2DArray` when the file is a cube map / array texture
+     *          `CompressedTexture2DArray` / `CompressedTextureCubeArray` when the
+     *          file is a cube map / array texture / cube map array
      */
     public async loadKTX2Texture(url: string, loaderFunctions?: LoaderFunctions, colorSpace?: TextureColorSpace): Promise<KTX2Texture> {
         const cacheKey = url + '#ktx2' + (colorSpace ?? '');

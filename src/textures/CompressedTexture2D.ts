@@ -23,7 +23,8 @@ export interface CompressedTextureLevel {
 
 /**
  * 2D texture whose mip chain is supplied by the caller, already encoded in the
- * GPU format — block-compressed (BC7, ETC2, ASTC 4x4) or plain `rgba8unorm`.
+ * GPU format — block-compressed (BC, ETC2 / EAC, ASTC) or uncompressed
+ * (`rgba8unorm`, `rgba16float`, ...).
  * This is what {@link KTX2Loader} produces; the texture stays compressed in
  * GPU memory, so it takes 1/4 to 1/8 of the memory of the same image loaded
  * through {@link BitmapTexture2D}.
@@ -43,19 +44,27 @@ export class CompressedTexture2D extends Texture {
     public gpuByteLength: number = 0;
 
     /**
-     * Block edge length in texels of a GPU texture format: 4 for the BC, ETC2
-     * and ASTC 4x4 formats this class accepts, 1 for uncompressed formats.
+     * Block width in texels of a GPU texture format: 4 for the BC and ETC2
+     * formats, 4 to 12 for ASTC, 1 for uncompressed formats.
      */
     public static blockSize(format: GPUTextureFormat | string): number {
-        return /^(bc\d|etc2|eac|astc-4x4)/.test(format as string) ? 4 : 1;
+        return CompressedTexture2D.formatLayout(format)[0];
     }
 
-    /** Bytes per block of a 4x4 block format, or bytes per texel of `rgba8unorm`. */
-    private static bytesPerBlock(format: GPUTextureFormat | string): number {
+    /**
+     * How a GPU texture format stores its texels: block width and height in
+     * texels, and bytes per block. Uncompressed formats are 1 x 1 blocks.
+     */
+    public static formatLayout(format: GPUTextureFormat | string): [number, number, number] {
         const f = format as string;
-        if (/^(bc1|bc4|etc2-rgb8unorm|etc2-rgb8a1unorm|eac-r11)/.test(f)) return 8;
-        if (/^(bc|etc2|eac|astc-4x4)/.test(f)) return 16;
-        return 4;
+        const astc = /^astc-(\d+)x(\d+)-/.exec(f);
+        if (astc) return [+astc[1], +astc[2], 16];
+        if (/^(bc1|bc4|etc2-rgb8unorm|etc2-rgb8a1unorm|eac-r11)/.test(f)) return [4, 4, 8];
+        if (/^(bc\d|etc2|eac)/.test(f)) return [4, 4, 16];
+        if (/^(rgb10a2|rg11b10|rgb9e5)/.test(f)) return [1, 1, 4];
+        const plain = /^(rgba|bgra|rg|r)(8|16|32)/.exec(f);
+        if (plain) return [1, 1, (plain[1].length > 2 ? 4 : plain[1].length) * +plain[2] / 8];
+        throw new Error(`CompressedTexture: unknown texture format ${f}`);
     }
 
     /**
@@ -65,15 +74,14 @@ export class CompressedTexture2D extends Texture {
      * @returns bytes the texture occupies in GPU memory
      */
     public static upload(device: GPUDevice, texture: GPUTexture, format: GPUTextureFormat, levels: CompressedTextureLevel[], images: number = 1): number {
-        const block = CompressedTexture2D.blockSize(format);
-        const bytes = CompressedTexture2D.bytesPerBlock(format);
+        const [blockW, blockH, bytes] = CompressedTexture2D.formatLayout(format);
         let total = 0;
         for (let i = 0; i < levels.length; i++) {
             const level = levels[i];
             const payloads = level.images ?? [level.data];
             if (payloads.length < images) throw new Error(`CompressedTexture: level ${i} has ${payloads.length} image(s), ${images} needed`);
             // A level smaller than one block still occupies a whole block.
-            const blocksX = Math.ceil(level.width / block), blocksY = Math.ceil(level.height / block);
+            const blocksX = Math.ceil(level.width / blockW), blocksY = Math.ceil(level.height / blockH);
             const bytesPerRow = blocksX * bytes;
             for (let layer = 0; layer < images; layer++) {
                 const data = payloads[layer];
@@ -84,7 +92,7 @@ export class CompressedTexture2D extends Texture {
                     { texture, mipLevel: i, origin: { x: 0, y: 0, z: layer } },
                     data as BufferSource,
                     { bytesPerRow, rowsPerImage: blocksY },
-                    { width: blocksX * block, height: blocksY * block, depthOrArrayLayers: 1 },
+                    { width: blocksX * blockW, height: blocksY * blockH, depthOrArrayLayers: 1 },
                 );
                 total += bytesPerRow * blocksY;
             }
@@ -94,9 +102,9 @@ export class CompressedTexture2D extends Texture {
 
     /** Throw unless `width` x `height` fits the block size of `format`. */
     public static checkSize(format: GPUTextureFormat, width: number, height: number): void {
-        const block = CompressedTexture2D.blockSize(format);
-        if (block > 1 && (width % block !== 0 || height % block !== 0)) {
-            throw new Error(`CompressedTexture: ${format} needs a size that is a multiple of ${block}, got ${width}x${height}`);
+        const [blockW, blockH] = CompressedTexture2D.formatLayout(format);
+        if (width % blockW !== 0 || height % blockH !== 0) {
+            throw new Error(`CompressedTexture: ${format} needs a size that is a multiple of ${blockW}x${blockH}, got ${width}x${height}`);
         }
     }
 

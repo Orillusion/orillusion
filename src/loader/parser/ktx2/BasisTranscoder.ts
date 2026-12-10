@@ -179,7 +179,6 @@ function basisWorker() {
                 if (!file.isValid()) throw new Error('invalid or unsupported KTX2 file (only Basis Universal ETC1S / UASTC payloads are supported)');
                 const faces = file.getFaces(), layers = file.getLayers();
                 if (faces !== 1 && faces !== 6) throw new Error(`KTX2 file with ${faces} faces`);
-                if (faces === 6 && layers > 0) throw new Error('cube array KTX2 textures are not supported');
                 const width = file.getWidth(), height = file.getHeight(), levelCount = file.getLevels();
                 const hasAlpha = !!file.getHasAlpha(), isUASTC = !!file.isUASTC();
                 // KHR_DF_TRANSFER_SRGB = 2
