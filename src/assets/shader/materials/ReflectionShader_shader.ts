@@ -7,6 +7,7 @@ export let ReflectionShader_shader: string = /*wgsl*/ `
     #include "GlobalUniform"
     #include "BitUtil"
     #include "MathShader"
+    #include "EnvMap_frag"
     #include "ReflectionCG"
     #include "ColorUtil_frag"
     

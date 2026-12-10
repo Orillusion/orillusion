@@ -120,10 +120,6 @@ export let PBRLitSSSShader: string = /*wgsl*/ `
 
         #if USE_ALPHACUT 
             if( (ORI_ShadingInput.BaseColor.a - materialUniform.alphaCutoff) <= 0.0 ){
-                ORI_FragmentOutput.color = vec4<f32>(0.0,0.0,0.0,1.0);
-                ORI_FragmentOutput.worldPos = vec4<f32>(0.0,0.0,0.0,1.0);
-                ORI_FragmentOutput.worldNormal = vec4<f32>(0.0,0.0,0.0,1.0);
-                ORI_FragmentOutput.material = vec4<f32>(0.0,0.0,0.0,1.0);
                 discard;
             }
         #endif

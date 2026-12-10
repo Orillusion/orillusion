@@ -15,6 +15,7 @@ export let BsDF_frag: string = /*wgsl*/ `
   #include "Irradiance_frag"
   #include "ColorUtil_frag"
   #include "BxdfDebug_frag"
+  #include "ReflectionCG"
 
 
  
@@ -80,6 +81,10 @@ export let BsDF_frag: string = /*wgsl*/ `
 
    
 
+      // The specular weight the punctual lights are given, as in BxDF_frag.
+      var lightKD = (vec3(1.0) - FresnelSchlickRoughness(fragData.NoV, fragData.Albedo.rgb , fragData.Roughness)) * (1.0 - fragData.Metallic);
+      var lightSpecular = FresnelLerp(fragData.NoV,fragData.F0.rgb,vec3<f32>(saturate(1.0 - fragData.Roughness + lightKD))) / (fragData.Roughness * fragData.Roughness + 1.0);
+
       //***********lighting-PBR part********* 
       var specColor = vec3<f32>(0.0) ;
       let lightIndex = getCluster();
@@ -91,13 +96,13 @@ export let BsDF_frag: string = /*wgsl*/ `
           let light = getLight(i32(i));
           switch (light.lightType) {
             case PointLightType: {
-              specColor += pointLighting( fragData.Albedo.rgb,ORI_VertexVarying.vWorldPos.xyz,fragData.N,fragData.V,fragData.Roughness,fragData.Metallic,light) ;
+              specColor += pointLighting( ORI_VertexVarying.vWorldPos.xyz, light, lightSpecular ) ;
             }
             case DirectLightType: {
-              specColor += directDulLighting( fragData.Albedo.rgb, fragData.N, fragData.V, fragData.Roughness, fragData.Metallic, light, light.shadowBias);
+              specColor += directDulLighting( fragData.Albedo.rgb, fragData.N, fragData.V, fragData.Roughness, fragData.Metallic, light, light.shadowBias[0]);
             }
             case SpotLightType: {
-              specColor += spotLighting( fragData.Albedo.rgb,ORI_VertexVarying.vWorldPos.xyz,fragData.N,fragData.V,fragData.Roughness,fragData.Metallic , light ) ;
+              specColor += spotLighting( ORI_VertexVarying.vWorldPos.xyz, light, lightSpecular ) ;
             }
             default: {
             }
@@ -135,20 +140,6 @@ export let BsDF_frag: string = /*wgsl*/ `
       var indirectResult = (iblSpecularResult + iblDiffuseResult) * fragData.Ao * max(sunLight.quadratic,0.05);
       // debugOut = vec4f(iblDiffuseResult,1.0);
 
-      ORI_FragmentOutput.color = vec4<f32>(0.0);
-
-      // Using stripped down, 'pure log', formula. Parameterized by grey points and dynamic range covered.
-      #if USEGBUFFER
-          var normal_rgba8unorm = (ORI_VertexVarying.vWorldNormal + 1.0) * 0.5;
-          normal_rgba8unorm = clamp(normal_rgba8unorm, vec3<f32>(0.0), vec3<f32>(1.0));
-          ORI_FragmentOutput.worldNormal = vec4<f32>(normal_rgba8unorm,1.0);
-          ORI_FragmentOutput.material = vec4<f32>(1.0,fragData.Roughness,fragData.Metallic,1.0);
-      #endif
-      
-      #if USE_WORLDPOS
-          ORI_FragmentOutput.worldPos = vec4<f32>(ORI_VertexVarying.vWorldPos.xyzw);
-      #endif
-      
       var color = specColor + indirectResult ;
       color += fragData.Emissive.xyz ;
 
@@ -163,8 +154,26 @@ export let BsDF_frag: string = /*wgsl*/ `
       #endif
       
       // Linear HDR out; swapchain does the linear-to-sRGB encode.
-      let retColor = color.rgb;
-      ORI_FragmentOutput.color = vec4<f32>( retColor ,fragData.Albedo.a) ;
+      let viewColorPremul = vec4<f32>( color.rgb * fragData.Albedo.a , fragData.Albedo.a) ;
+
+      #if USE_OIT_DEPTH_PEEL
+        ORI_FragmentOutput.color = viewColorPremul;
+      #else
+        let gBuffer = packNHMDGBuffer(
+          getGBufferDepth(),
+          fragData.Albedo.rgb,
+          viewColorPremul.rgb,
+          vec3f(fragData.Roughness,fragData.Metallic,fragData.Ao),
+          ORI_VertexVarying.vWorldNormal.rgb,
+          fragData.Albedo.a
+        ) ;
+        #if USE_CASTREFLECTION
+          ORI_FragmentOutput.gBuffer = gBuffer;
+        #else
+          ORI_FragmentOutput.gBuffer = gBuffer;
+          ORI_FragmentOutput.color = viewColorPremul;
+        #endif
+      #endif
   }
 
   `
