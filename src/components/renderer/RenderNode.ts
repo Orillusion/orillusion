@@ -59,6 +59,22 @@ export class RenderNode extends ComponentBase {
     public _cullWorldBoundVersion: number = 0;
     /** Set once a GPU cull system exists: nodes that keep a box for it only do so then. @internal */
     public static _cullBoundsWanted: boolean = false;
+    /**
+     * Enabled nodes that keep {@link _cullWorldBound} themselves (skinned and morphed meshes).
+     * A GPU cull system asks each for its box before it looks at the frame's lists.
+     * @internal
+     */
+    public static readonly _cullBoundSources: Set<RenderNode> = new Set();
+    /** Bring {@link _cullWorldBound} up to date with what is drawn this frame. @internal */
+    public _updateCullBound?(): void;
+
+    /** Replace {@link _cullWorldBound} (null: back to the object's bound) and have the cull stage it again. @internal */
+    public _setCullWorldBound(box: BoundingBox | null): void {
+        if (!box && !this._cullWorldBound) return;
+        this._cullWorldBound = box;
+        this._cullWorldBoundVersion++;
+        this.object3D?._markCullDirty();
+    }
     /** @internal */
     public _gpuCullSync: number = -1;
     /** @internal */
@@ -284,6 +300,7 @@ export class RenderNode extends ComponentBase {
         // of the scene, and a renderer disabled here would not be registered
         // again when the object is added back (#381).
         EntityCollect.instance.removeRenderNode(this.transform.scene3D, this);
+        RenderNode._cullBoundSources.delete(this);
         super.onDisable?.();
     }
 
@@ -792,6 +809,7 @@ export class RenderNode extends ComponentBase {
     }
 
     public beforeDestroy(force?: boolean) {
+        RenderNode._cullBoundSources.delete(this);
         // SkyRenderer (and subclasses like AtmosphericComponent) build their
         // geometry lazily in onEnable(), so removing the component before the
         // render loop starts leaves `_geometry` undefined here.

@@ -10,6 +10,9 @@ import { RenderNode } from './RenderNode';
 import { EditorInspector, RegisterComponent } from '../../util/SerializeDecoration';
 import { mergeFunctions } from '../../util/Global';
 import { Material } from '../../materials/Material';
+import { BoundingBox } from '../../core/bound/BoundingBox';
+import { BoundUtil } from '../../util/BoundUtil';
+import { Vector3 } from '../../math/Vector3';
 
 /**
  * The mesh renderer component is a component used to render the mesh
@@ -29,7 +32,48 @@ export class MeshRenderer extends RenderNode {
 
     public onEnable(): void {
         super.onEnable();
+        this._trackCullBound();
     }
+
+    /** Whether this mesh is drawn outside its geometry's bound, and keeps a box for the GPU cull itself. */
+    protected _movesVertices(): boolean {
+        return !!this.morphData?.enable;
+    }
+
+    private _trackCullBound(): void {
+        if (this._movesVertices() && this._enable && this.transform?.scene3D) RenderNode._cullBoundSources.add(this);
+        else RenderNode._cullBoundSources.delete(this);
+    }
+
+    private _morphBound: BoundingBox | null = null;
+
+    /**
+     * @internal
+     * A mesh with morph targets is culled by its geometry's box, grown by as much as the
+     * current influences can move a vertex.
+     */
+    public _updateCullBound(): void {
+        const morph = this.morphData, geometry = this._geometry;
+        if (!morph?.enable || !geometry || !this.object3D) {
+            this._setCullWorldBound(null);
+            return;
+        }
+        const reach = morph.maxDisplacement(geometry);
+        const base = geometry.bounds, local = MeshRenderer._localBound;
+        local.setFromMinMax(
+            MeshRenderer._localMin.set(base.min.x - reach, base.min.y - reach, base.min.z - reach),
+            MeshRenderer._localMax.set(base.max.x + reach, base.max.y + reach, base.max.z + reach));
+        const box = BoundUtil.transformBound(this.transform.worldMatrix, local, this._morphBound ??= new BoundingBox());
+        const kept = this._cullWorldBound;
+        if (kept && kept.min.equals(box.min) && kept.max.equals(box.max)) return;
+        const next = kept ?? new BoundingBox();
+        next.setFromMinMax(box.min, box.max);
+        this._setCullWorldBound(next);
+    }
+
+    private static readonly _localBound: BoundingBox = new BoundingBox();
+    private static readonly _localMin: Vector3 = new Vector3();
+    private static readonly _localMax: Vector3 = new Vector3();
 
     public onDisable(): void {
         super.onDisable();
@@ -72,6 +116,7 @@ export class MeshRenderer extends RenderNode {
             }
 
             this.object3D.bound = this._geometry.bounds.clone();
+            this._trackCullBound();
         } else {
             if (this.morphData) {
                 this.morphData.enable = false;

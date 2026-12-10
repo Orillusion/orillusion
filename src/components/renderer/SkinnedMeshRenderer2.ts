@@ -272,6 +272,7 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
 
     /** Reach of each skin joint: the largest distance, in the joint's own space, of a vertex it moves. */
     private _jointReach: Float32Array | null = null;
+    private _jointStretch: Float32Array | null = null;
     private _jointReachGeometry: GeometryBase | null = null;
     private _jointObjects: (Object3D | null)[] | null = null;
     private _jointObjectsOf: AnimatorComponent | null = null;
@@ -287,9 +288,14 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
         const geometry = this._geometry, inverse = this.mInverseBindMatrixData;
         const positions = geometry?.getAttribute(VertexAttributeName.position)?.data as Float32Array;
         if (!positions || !inverse?.length) return null;
-        // Morph targets move vertices by amounts no joint knows about.
-        if (geometry.hasAttribute(VertexAttributeName.a_morphPositions_0)) return null;
         const reach = new Float32Array(inverse.length);
+        // What a morph target adds to a vertex is in the mesh's space; a joint sees it
+        // through its inverse bind matrix, no longer than this factor makes it.
+        const stretch = this._jointStretch = new Float32Array(inverse.length);
+        for (let j = 0; j < inverse.length; j++) {
+            const m = inverse[j];
+            if (m) stretch[j] = Math.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+        }
         const sets: [string, string][] = [[VertexAttributeName.joints0, VertexAttributeName.weights0], [VertexAttributeName.joints1, VertexAttributeName.weights1]];
         let bound = false;
         for (const [jointsName, weightsName] of sets) {
@@ -318,8 +324,9 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
 
     /**
      * The box, in world space, that holds the mesh in its current pose: the spheres its
-     * joints can reach. Null while the skin has no animator, and for meshes with morph
-     * targets. The box is a bound, not a fit: it is as loose as the joints' reach.
+     * joints can reach, grown by what the morph targets add at their current influences.
+     * Null while the skin has no animator. The box is a bound, not a fit: it is as loose
+     * as the joints' reach.
      */
     public computePoseBound(target: BoundingBox = new BoundingBox()): BoundingBox | null {
         const animator = this.mSkeletonAnimation;
@@ -335,6 +342,8 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
             this._jointObjectsOf = animator;
             this._jointObjects = this.skinJointsName.map(name => animator.getJointObject(name));
         }
+        const morph = this.morphData?.enable ? this.morphData.maxDisplacement(this._geometry) : 0;
+        const stretch = this._jointStretch;
         const min = this._poseMin.set(Infinity, Infinity, Infinity), max = this._poseMax.set(-Infinity, -Infinity, -Infinity);
         for (let j = 0; j < reach.length; j++) {
             if (!(reach[j] > 0)) continue;
@@ -343,7 +352,7 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
             if (!joint) return null;
             const m = joint.transform.worldMatrix.rawData;
             const scale = Math.sqrt(Math.max(m[0] * m[0] + m[1] * m[1] + m[2] * m[2], m[4] * m[4] + m[5] * m[5] + m[6] * m[6], m[8] * m[8] + m[9] * m[9] + m[10] * m[10]));
-            const r = reach[j] * scale;
+            const r = (reach[j] + morph * stretch[j]) * scale;
             if (m[12] - r < min.x) min.x = m[12] - r;
             if (m[13] - r < min.y) min.y = m[13] - r;
             if (m[14] - r < min.z) min.z = m[14] - r;
@@ -362,18 +371,14 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
      * a little larger than the pose needs, so that it is only replaced (and its cull slot
      * staged again) when the mesh leaves it or has shrunk well inside it.
      */
-    public onLateUpdate(): void {
-        if (!RenderNode._cullBoundsWanted) return;
+    public _updateCullBound(): void {
         const pose = this.computePoseBound(this._poseBound ??= new BoundingBox());
         if (!pose) {
-            if (this._cullWorldBound) {
-                this._cullWorldBound = null;
-                this._cullWorldBoundVersion++;
-                this.object3D?._markCullDirty();
-            }
+            // Nothing is known about where the joints draw it: a box no plane can exclude.
+            this._setCullWorldBound(this.mSkeletonAnimation ? SkinnedMeshRenderer2._unbounded : null);
             return;
         }
-        const kept = this._cullWorldBound;
+        const kept = this._cullWorldBound === SkinnedMeshRenderer2._unbounded ? null : this._cullWorldBound;
         if (kept) {
             const inside = pose.min.x >= kept.min.x && pose.min.y >= kept.min.y && pose.min.z >= kept.min.z
                 && pose.max.x <= kept.max.x && pose.max.y <= kept.max.y && pose.max.z <= kept.max.z;
@@ -384,9 +389,13 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
         const padX = (pose.max.x - pose.min.x) * 0.15 + 1e-3, padY = (pose.max.y - pose.min.y) * 0.15 + 1e-3, padZ = (pose.max.z - pose.min.z) * 0.15 + 1e-3;
         const box = kept ?? new BoundingBox();
         box.setFromMinMax(new Vector3(pose.min.x - padX, pose.min.y - padY, pose.min.z - padZ), new Vector3(pose.max.x + padX, pose.max.y + padY, pose.max.z + padZ));
-        this._cullWorldBound = box;
-        this._cullWorldBoundVersion++;
-        this.object3D?._markCullDirty();
+        this._setCullWorldBound(box);
+    }
+
+    private static readonly _unbounded: BoundingBox = new BoundingBox().setFromMinMax(new Vector3(-Infinity, -Infinity, -Infinity), new Vector3(Infinity, Infinity, Infinity));
+
+    protected _movesVertices(): boolean {
+        return true;
     }
 
     /** Per-renderShader memoization for skin-buffer binding (see nodeUpdate). */

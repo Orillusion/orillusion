@@ -277,3 +277,95 @@ export function buildKTX2QuadGLB(ktx2: ArrayBuffer, size: number = 2): Blob {
     json.buffers[0].byteLength = bin.byteLength;
     return buildGLB(json, bin);
 }
+
+export interface SkinnedDemoInfo {
+    blob: Blob;
+    /** Names of the two joint nodes, root first. */
+    joints: [string, string];
+    clipName: string;
+    targetName: string;
+}
+
+/**
+ * A skinned strip, 1 wide and 4 tall, bound to two joints (the second two units up),
+ * with one clip that swings the upper joint and one morph target that widens the strip.
+ * Stands in for a character where a test or sample must not depend on a download.
+ */
+export function buildSkinnedDemoGLB(): SkinnedDemoInfo {
+    const w = new BinWriter();
+    const nx = 4, ny = 16, vx = nx + 1, vy = ny + 1, n = vx * vy;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+    const joints = new Uint16Array(n * 4), weights = new Float32Array(n * 4), wide = new Float32Array(n * 3);
+    for (let j = 0; j < vy; j++) for (let i = 0; i < vx; i++) {
+        const v = j * vx + i, y = 4 * j / ny;
+        pos.set([-0.5 + i / nx, y, 0], v * 3);
+        nor.set([0, 0, 1], v * 3);
+        uv.set([i / nx, 1 - j / ny], v * 2);
+        // The lower joint holds the bottom, the upper the top, blending between 1.5 and 2.5.
+        const t = Math.min(1, Math.max(0, y - 1.5));
+        joints.set([0, 1, 0, 0], v * 4);
+        weights.set([1 - t, t, 0, 0], v * 4);
+        wide.set([(i / nx - 0.5) * 2, 0, 0], v * 3);
+    }
+    const idx = new Uint16Array(nx * ny * 6);
+    for (let j = 0, k = 0; j < ny; j++) for (let i = 0; i < nx; i++, k += 6) {
+        const a = j * vx + i, b = a + 1, c = a + vx + 1, d = a + vx;
+        idx.set([a, b, c, a, c, d], k);
+    }
+    const inverseBind = new Float32Array(32);
+    inverseBind.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 0);
+    inverseBind.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -2, 0, 1], 16);
+    // The clip: the upper joint swings 60 degrees about z and back, over two seconds.
+    const times = new Float32Array([0, 1, 2]);
+    const half = Math.PI / 6;
+    const rotations = new Float32Array([0, 0, 0, 1, 0, 0, Math.sin(half), Math.cos(half), 0, 0, 0, 1]);
+
+    const vPos = w.add(pos), vNor = w.add(nor), vUv = w.add(uv), vJoints = w.add(joints), vWeights = w.add(weights), vWide = w.add(wide);
+    const vIdx = w.add(idx), vInverse = w.add(inverseBind), vTimes = w.add(times), vRotations = w.add(rotations);
+    const FLOAT = 5126, USHORT = 5123;
+    const json = {
+        asset: { version: '2.0', generator: 'orillusion GLBBuilder' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [
+            { name: 'rig', children: [1, 2] },
+            { name: 'strip', mesh: 0, skin: 0 },
+            { name: 'lower', children: [3] },
+            { name: 'upper', translation: [0, 2, 0] },
+        ],
+        skins: [{ joints: [2, 3], skeleton: 2, inverseBindMatrices: 7 }],
+        meshes: [{
+            name: 'strip',
+            primitives: [{
+                attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, JOINTS_0: 3, WEIGHTS_0: 4 },
+                indices: 6, material: 0, mode: 4,
+                targets: [{ POSITION: 5 }],
+            }],
+            weights: [0],
+            extras: { targetNames: ['wide'] },
+        }],
+        materials: [{ name: 'strip', doubleSided: true, pbrMetallicRoughness: { baseColorFactor: [0.9, 0.5, 0.2, 1], metallicFactor: 0, roughnessFactor: 0.8 } }],
+        animations: [{
+            name: 'swing',
+            channels: [{ sampler: 0, target: { node: 3, path: 'rotation' } }],
+            samplers: [{ input: 8, output: 9, interpolation: 'LINEAR' }],
+        }],
+        accessors: [
+            { bufferView: vPos, componentType: FLOAT, count: n, type: 'VEC3', min: [-0.5, 0, 0], max: [0.5, 4, 0] },
+            { bufferView: vNor, componentType: FLOAT, count: n, type: 'VEC3' },
+            { bufferView: vUv, componentType: FLOAT, count: n, type: 'VEC2' },
+            { bufferView: vJoints, componentType: USHORT, count: n, type: 'VEC4' },
+            { bufferView: vWeights, componentType: FLOAT, count: n, type: 'VEC4' },
+            { bufferView: vWide, componentType: FLOAT, count: n, type: 'VEC3', min: [-1, 0, 0], max: [1, 0, 0] },
+            { bufferView: vIdx, componentType: USHORT, count: idx.length, type: 'SCALAR' },
+            { bufferView: vInverse, componentType: FLOAT, count: 2, type: 'MAT4' },
+            { bufferView: vTimes, componentType: FLOAT, count: 3, type: 'SCALAR', min: [0], max: [2] },
+            { bufferView: vRotations, componentType: FLOAT, count: 3, type: 'VEC4' },
+        ],
+        bufferViews: w.views,
+        buffers: [{ byteLength: 0 }],
+    };
+    const bin = w.finish();
+    json.buffers[0].byteLength = bin.byteLength;
+    return { blob: buildGLB(json, bin), joints: ['lower', 'upper'], clipName: 'swing', targetName: 'wide' };
+}

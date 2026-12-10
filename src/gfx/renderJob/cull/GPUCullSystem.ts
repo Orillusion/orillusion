@@ -203,6 +203,8 @@ export class GPUCullSystem implements GPUCullDraws {
     public sync(...lists: RenderNode[][]): void {
         this._camera = null;
         this._syncId++;
+        // Skinned and morphed meshes say where this frame's pose draws them.
+        for (const node of RenderNode._cullBoundSources) node._updateCullBound!();
         Entity._drainCullQueue(GPUCullSystem._distribute);
         if (this._pendingOverflow || !this._sameNodes(lists)) {
             this._syncAll(lists);

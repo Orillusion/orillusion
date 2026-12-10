@@ -102,6 +102,7 @@ export class MorphTargetData {
         this._computeShaders = [this._computeShader];
 
         this._isInfluenceDirty = true;
+        this._targetReach = null;
         this._morphTargetCount = this._collectMorphTargetData.mtCount;
         this._totalVertexCount = this._collectMorphTargetData.vCount;
         this._morphInfluenceArray.fill(0);
@@ -142,6 +143,41 @@ export class MorphTargetData {
         this._computeShader.workerSizeZ = 1;
 
         view.engine3D.context3D.gpuContext.computeCommand(command, this._computeShaders);
+    }
+
+    /** Per target: the farthest it moves a vertex at influence 1. */
+    private _targetReach: Float32Array | null = null;
+
+    /**
+     * An upper bound of how far the current influences move any vertex of `geometry` from
+     * its base position.
+     */
+    public maxDisplacement(geometry: GeometryBase): number {
+        const data = this._collectMorphTargetData, count = this._morphTargetCount;
+        if (!data || !count) return 0;
+        let reach = this._targetReach;
+        if (!reach) {
+            reach = this._targetReach = new Float32Array(count);
+            const positions = data.mergedPos, vertices = data.vCount;
+            // An absolute target replaces the base position: the move is at most as long
+            // as both are far from the origin.
+            let base = 0;
+            if (!this.morphTargetsRelative) {
+                const b = geometry.bounds;
+                base = Math.hypot(Math.max(Math.abs(b.min.x), Math.abs(b.max.x)), Math.max(Math.abs(b.min.y), Math.abs(b.max.y)), Math.max(Math.abs(b.min.z), Math.abs(b.max.z)));
+            }
+            for (let t = 0; t < count; t++) {
+                let far = 0;
+                for (let v = 0, o = t * vertices * 3; v < vertices; v++, o += 3) {
+                    const d = positions[o] * positions[o] + positions[o + 1] * positions[o + 1] + positions[o + 2] * positions[o + 2];
+                    if (d > far) far = d;
+                }
+                reach[t] = Math.sqrt(far) + base;
+            }
+        }
+        let sum = 0;
+        for (let t = 0; t < count; t++) sum += Math.abs(this._morphInfluenceArray[t]) * reach[t];
+        return sum;
     }
 
     /** Set the influence weight of the morph target at `index`. */
