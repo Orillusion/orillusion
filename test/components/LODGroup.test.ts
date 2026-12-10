@@ -28,6 +28,12 @@ function makeGroup(radius = 1): { root: Object3D, lod: LODGroup, levels: Object3
     return { root, lod, levels };
 }
 
+// Software rendering takes up to 7 s over a wait here (measured on SwiftShader); a level that
+// is never reached is reported as such instead of as whatever the next check finds.
+async function reached(predicate: () => boolean): Promise<void> {
+    if (!await waitUntil(predicate, 60000)) throw new Error(`not reached in 60 s: ${predicate}`);
+}
+
 function shownLevels(levels: Object3D[]): number[] {
     const r: number[] = [];
     levels.forEach((o, i) => { if (o.transform.enable) r.push(i); });
@@ -65,27 +71,27 @@ await test('exactly one level enabled, switches with camera distance, culls beyo
     // Nothing shown until the first update runs.
     expect(shownLevels(levels)).toEqual([]);
 
-    await waitUntil(() => lod.currentLevel === 0, 5000);
+    await reached(() => lod.currentLevel === 0);
     expect(shownLevels(levels)).toEqual([0]);
 
     view.camera.object3D.z = 30;      // metric 0.0577 → level 1
-    await waitUntil(() => lod.currentLevel === 1, 5000);
+    await reached(() => lod.currentLevel === 1);
     expect(shownLevels(levels)).toEqual([1]);
 
     view.camera.object3D.z = 60;      // metric 0.0289 → level 2
-    await waitUntil(() => lod.currentLevel === 2, 5000);
+    await reached(() => lod.currentLevel === 2);
     expect(shownLevels(levels)).toEqual([2]);
 
     view.camera.object3D.z = 200;     // metric 0.0087 → culled
-    await waitUntil(() => lod.currentLevel === LODGroup.CULLED, 5000);
+    await reached(() => lod.currentLevel === LODGroup.CULLED);
     expect(shownLevels(levels)).toEqual([]);
 
     lod.cullBeyondLast = false;       // same distance → coarsest level instead of nothing
-    await waitUntil(() => lod.currentLevel === 2, 5000);
+    await reached(() => lod.currentLevel === 2);
     expect(shownLevels(levels)).toEqual([2]);
 
     view.camera.object3D.z = 10;      // back to the front → level 0 again
-    await waitUntil(() => lod.currentLevel === 0, 5000);
+    await reached(() => lod.currentLevel === 0);
     expect(shownLevels(levels)).toEqual([0]);
     root.destroy(true);
 })
@@ -142,15 +148,15 @@ await test('forceLevel overrides the metric, null restores auto', async () => {
     levels.forEach((o, i) => lod.addLevel(o, [0.10, 0.04, 0.02][i]));
     view.camera.object3D.z = 10;
     lod.forceLevel = 2;
-    await waitUntil(() => lod.currentLevel === 2, 5000);
+    await reached(() => lod.currentLevel === 2);
     expect(shownLevels(levels)).toEqual([2]);
     lod.forceLevel = 99;               // clamped to last level
     expect(lod.selectLevel(1)).tobe(2);
     lod.forceLevel = LODGroup.CULLED;
-    await waitUntil(() => lod.currentLevel === LODGroup.CULLED, 5000);
+    await reached(() => lod.currentLevel === LODGroup.CULLED);
     expect(shownLevels(levels)).toEqual([]);
     lod.forceLevel = null;
-    await waitUntil(() => lod.currentLevel === 0, 5000);
+    await reached(() => lod.currentLevel === 0);
     expect(shownLevels(levels)).toEqual([0]);
     root.destroy(true);
 })
@@ -163,9 +169,9 @@ await test('onLevelChange fires once per switch; removeLevel re-enables objects'
     const changes: number[][] = [];
     lod.onLevelChange = (l, p) => changes.push([l, p]);
     view.camera.object3D.z = 10;
-    await waitUntil(() => lod.currentLevel === 0, 5000);
+    await reached(() => lod.currentLevel === 0);
     view.camera.object3D.z = 30;
-    await waitUntil(() => lod.currentLevel === 1, 5000);
+    await reached(() => lod.currentLevel === 1);
     await new Promise(r => setTimeout(r, 200));   // a few more frames: no duplicate events
     expect(changes).toEqual([[0, -1], [1, 0]]);
 
