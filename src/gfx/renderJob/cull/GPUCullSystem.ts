@@ -142,6 +142,7 @@ export class GPUCullSystem implements GPUCullDraws {
     constructor(ctx: Context3D) {
         this._ctx = ctx;
         GPUCullSystem._systems.add(this);
+        RenderNode._cullBoundsWanted = true;
         Entity._cullQueue ??= [];
         Object.defineProperties(this._late, {
             drawCmdsBuffer: { get: () => this._lateCmdsBuffer },
@@ -177,7 +178,8 @@ export class GPUCullSystem implements GPUCullDraws {
     public static isCullable(node: RenderNode): boolean {
         if (!node.geometry || !node.object3D || node.instanceCount > 0 || node.drawType === 2) return false;
         if (node.gpuCull !== undefined) return node.gpuCull;
-        return node.constructor === MeshRenderer;
+        // A plain mesh, or one that keeps a world-space box of where it is drawn (skinned).
+        return node.constructor === MeshRenderer || node._cullWorldBound !== null;
     }
 
     /** Number of draw calls {@link RenderNode.renderPass2} issues for a node, one slot each. */
@@ -244,7 +246,7 @@ export class GPUCullSystem implements GPUCullDraws {
     private static nodeFlags(node: RenderNode): number {
         return (node.enable ? 1 : 0) | (node.isDestroyed ? 2 : 0) | (node.castShadow ? 4 : 0) | (node.shadowCacheMode === 'static' ? 8 : 0)
             | (node.instanceCount > 0 ? 16 : 0) | (node.drawType === 2 ? 32 : 0) | (node.gpuCull === undefined ? 0 : node.gpuCull ? 64 : 128)
-            | (node.constructor === MeshRenderer ? 256 : 0) | (node.object3D ? 512 : 0);
+            | (node.constructor === MeshRenderer ? 256 : 0) | (node.object3D ? 512 : 0) | (node._cullWorldBound ? 1024 : 0);
     }
 
     /** The draw arguments of a node, folded into one number: level of detail and index ranges. */
@@ -498,16 +500,18 @@ export class GPUCullSystem implements GPUCullDraws {
         const f32 = this._stagingF32!, u32 = this._stagingU32!;
         const entity = node.object3D;
         // World-space AABB; Entity.bound re-transforms it when the transform changed.
-        const bound = entity.bound;
+        const bound = node._cullWorldBound ?? entity.bound;
+        // Both counters only go up, so their sum changes when either does.
+        const boundVersion = entity._boundVersion + node._cullWorldBoundVersion;
         const draws = GPUCullSystem.drawsOf(node);
         // The staged box of a slot stays valid while the same node sits in it
         // and its bound was not recomputed: most nodes of most frames, and
         // each skipped one saves reading four more objects.
-        const fresh = this._slotNodes[slot] !== node || this._slotBoundVersions[slot] !== entity._boundVersion
+        const fresh = this._slotNodes[slot] !== node || this._slotBoundVersions[slot] !== boundVersion
             || this._slotDraws[slot] !== draws;
         if (fresh) {
             this._slotNodes[slot] = node;
-            this._slotBoundVersions[slot] = entity._boundVersion;
+            this._slotBoundVersions[slot] = boundVersion;
             this._slotDraws[slot] = draws;
             let bMin: { x: number, y: number, z: number } = bound?.min, bMax: { x: number, y: number, z: number } = bound?.max;
             // A bound that is missing, inverted (empty) or not finite can not be trusted to

@@ -37,7 +37,8 @@ A single mesh opts out with `renderer.gpuCull = false`.
 
 * `MeshRenderer` meshes, in the depth prepass, the colour pass, the transparent passes and the shadow passes. Shadow maps, point light shadow faces, reflection probe faces and scene captures are culled for their own cameras.
 * The instances of an `InstanceDrawComponent` group (including glTF `EXT_mesh_gpu_instancing`), one by one, for the view camera and for the shadow cameras of directional and spot lights: 40 000 instanced spheres with about a tenth in view went from about 93 ms to 26 ms per frame, and with cascaded shadows from about 101 ms to 33 ms. Point light shadows, probes and captures still draw every instance.
-* Not culled on the GPU: skinned meshes, sprites, water and other renderers of their own. They are drawn as before.
+* Skinned meshes (`SkinnedMeshRenderer2`), by a box that follows the pose: the spheres its joints can reach. It is a loose bound, so a character is culled a little later than a tight box would allow. Meshes with morph targets are not culled.
+* Not culled on the GPU: sprites, water and other renderers of their own. They are drawn as before.
 
 ## Status
 

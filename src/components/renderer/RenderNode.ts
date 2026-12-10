@@ -1,3 +1,4 @@
+import type { BoundingBox } from '../../core/bound/BoundingBox';
 import { EditorInspector } from "../../util/SerializeDecoration";
 import { Engine3D } from "../../Engine3D";
 import { View3D } from "../../core/View3D";
@@ -47,6 +48,17 @@ export class RenderNode extends ComponentBase {
     public _gpuCullSlot: number = -1;
     /** @internal Whether the GPUCullSystem last staged this node as drawn (enabled, in an enabled transform, alive). */
     public _gpuCullDrawn: boolean = false;
+    /**
+     * World-space box the GPU cull tests instead of the object's bound, for a node that
+     * is not drawn where its object is (a skinned mesh follows its joints). Null: the
+     * object's bound. Whoever changes it counts {@link _cullWorldBoundVersion} up.
+     * @internal
+     */
+    public _cullWorldBound: BoundingBox | null = null;
+    /** @internal */
+    public _cullWorldBoundVersion: number = 0;
+    /** Set once a GPU cull system exists: nodes that keep a box for it only do so then. @internal */
+    public static _cullBoundsWanted: boolean = false;
     /** @internal */
     public _gpuCullSync: number = -1;
     /** @internal */

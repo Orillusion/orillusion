@@ -7,6 +7,10 @@ import { PassType } from "../../gfx/renderJob/passRenderer/state/PassType";
 import { RendererPassState } from "../../gfx/renderJob/passRenderer/state/RendererPassState";
 import { ClusterLightingBuffer } from "../../gfx/renderJob/passRenderer/cluster/ClusterLightingBuffer";
 import { AnimatorComponent, GeometryBase, LitMaterial, Material, Matrix4, RegisterComponent } from "../..";
+import { BoundingBox } from "../../core/bound/BoundingBox";
+import { VertexAttributeName } from "../../core/geometry/VertexAttributeName";
+import { Vector3 } from "../../math/Vector3";
+import { RenderNode } from "./RenderNode";
 
 /**
  * Skin Mesh Renderer Component
@@ -264,6 +268,125 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
             }
         }
         super.nodeUpdate(view, passType, renderPassState, clusterLightingBuffer);
+    }
+
+    /** Reach of each skin joint: the largest distance, in the joint's own space, of a vertex it moves. */
+    private _jointReach: Float32Array | null = null;
+    private _jointReachGeometry: GeometryBase | null = null;
+    private _jointObjects: (Object3D | null)[] | null = null;
+    private _jointObjectsOf: AnimatorComponent | null = null;
+    private readonly _poseMin: Vector3 = new Vector3();
+    private readonly _poseMax: Vector3 = new Vector3();
+
+    /**
+     * How far each joint can carry a vertex from itself. A vertex bound to a joint keeps
+     * its place in that joint's space, so the sphere of this radius around the joint,
+     * under the joint's world matrix, holds every vertex the joint has any weight on.
+     */
+    private _computeJointReach(): Float32Array | null {
+        const geometry = this._geometry, inverse = this.mInverseBindMatrixData;
+        const positions = geometry?.getAttribute(VertexAttributeName.position)?.data as Float32Array;
+        if (!positions || !inverse?.length) return null;
+        // Morph targets move vertices by amounts no joint knows about.
+        if (geometry.hasAttribute(VertexAttributeName.a_morphPositions_0)) return null;
+        const reach = new Float32Array(inverse.length);
+        const sets: [string, string][] = [[VertexAttributeName.joints0, VertexAttributeName.weights0], [VertexAttributeName.joints1, VertexAttributeName.weights1]];
+        let bound = false;
+        for (const [jointsName, weightsName] of sets) {
+            const joints = geometry.getAttribute(jointsName)?.data as ArrayLike<number>;
+            const weights = geometry.getAttribute(weightsName)?.data as ArrayLike<number>;
+            if (!joints || !weights) continue;
+            bound = true;
+            const count = Math.min(joints.length, weights.length) >> 2;
+            for (let v = 0; v < count; v++) {
+                const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+                for (let k = 0; k < 4; k++) {
+                    if (!(weights[v * 4 + k] > 0)) continue;
+                    const j = joints[v * 4 + k] | 0;
+                    const m = inverse[j];
+                    if (!m) continue;
+                    const lx = m[0] * x + m[4] * y + m[8] * z + m[12];
+                    const ly = m[1] * x + m[5] * y + m[9] * z + m[13];
+                    const lz = m[2] * x + m[6] * y + m[10] * z + m[14];
+                    const d = Math.sqrt(lx * lx + ly * ly + lz * lz);
+                    if (d > reach[j]) reach[j] = d;
+                }
+            }
+        }
+        return bound ? reach : null;
+    }
+
+    /**
+     * The box, in world space, that holds the mesh in its current pose: the spheres its
+     * joints can reach. Null while the skin has no animator, and for meshes with morph
+     * targets. The box is a bound, not a fit: it is as loose as the joints' reach.
+     */
+    public computePoseBound(target: BoundingBox = new BoundingBox()): BoundingBox | null {
+        const animator = this.mSkeletonAnimation;
+        if (!animator || !this._geometry || !this.skinJointsName) return null;
+        if (this._jointReachGeometry !== this._geometry) {
+            this._jointReachGeometry = this._geometry;
+            this._jointReach = this._computeJointReach();
+            this._jointObjects = null;
+        }
+        const reach = this._jointReach;
+        if (!reach) return null;
+        if (!this._jointObjects || this._jointObjectsOf !== animator) {
+            this._jointObjectsOf = animator;
+            this._jointObjects = this.skinJointsName.map(name => animator.getJointObject(name));
+        }
+        const min = this._poseMin.set(Infinity, Infinity, Infinity), max = this._poseMax.set(-Infinity, -Infinity, -Infinity);
+        for (let j = 0; j < reach.length; j++) {
+            if (!(reach[j] > 0)) continue;
+            const joint = this._jointObjects[j];
+            // A joint the animator does not know: nothing can be said about its vertices.
+            if (!joint) return null;
+            const m = joint.transform.worldMatrix.rawData;
+            const scale = Math.sqrt(Math.max(m[0] * m[0] + m[1] * m[1] + m[2] * m[2], m[4] * m[4] + m[5] * m[5] + m[6] * m[6], m[8] * m[8] + m[9] * m[9] + m[10] * m[10]));
+            const r = reach[j] * scale;
+            if (m[12] - r < min.x) min.x = m[12] - r;
+            if (m[13] - r < min.y) min.y = m[13] - r;
+            if (m[14] - r < min.z) min.z = m[14] - r;
+            if (m[12] + r > max.x) max.x = m[12] + r;
+            if (m[13] + r > max.y) max.y = m[13] + r;
+            if (m[14] + r > max.z) max.z = m[14] + r;
+        }
+        if (!(min.x <= max.x) || !Number.isFinite(min.x + min.y + min.z + max.x + max.y + max.z)) return null;
+        return target.setFromMinMax(min, max);
+    }
+
+    private _poseBound: BoundingBox | null = null;
+
+    /**
+     * With GPU culling, keep the box the cull tests in step with the pose. The box kept is
+     * a little larger than the pose needs, so that it is only replaced (and its cull slot
+     * staged again) when the mesh leaves it or has shrunk well inside it.
+     */
+    public onLateUpdate(): void {
+        if (!RenderNode._cullBoundsWanted) return;
+        const pose = this.computePoseBound(this._poseBound ??= new BoundingBox());
+        if (!pose) {
+            if (this._cullWorldBound) {
+                this._cullWorldBound = null;
+                this._cullWorldBoundVersion++;
+                this.object3D?._markCullDirty();
+            }
+            return;
+        }
+        const kept = this._cullWorldBound;
+        if (kept) {
+            const inside = pose.min.x >= kept.min.x && pose.min.y >= kept.min.y && pose.min.z >= kept.min.z
+                && pose.max.x <= kept.max.x && pose.max.y <= kept.max.y && pose.max.z <= kept.max.z;
+            const loose = kept.max.x - kept.min.x > (pose.max.x - pose.min.x) * 2 + 1e-3 || kept.max.y - kept.min.y > (pose.max.y - pose.min.y) * 2 + 1e-3
+                || kept.max.z - kept.min.z > (pose.max.z - pose.min.z) * 2 + 1e-3;
+            if (inside && !loose) return;
+        }
+        const padX = (pose.max.x - pose.min.x) * 0.15 + 1e-3, padY = (pose.max.y - pose.min.y) * 0.15 + 1e-3, padZ = (pose.max.z - pose.min.z) * 0.15 + 1e-3;
+        const box = kept ?? new BoundingBox();
+        box.setFromMinMax(new Vector3(pose.min.x - padX, pose.min.y - padY, pose.min.z - padZ), new Vector3(pose.max.x + padX, pose.max.y + padY, pose.max.z + padZ));
+        this._cullWorldBound = box;
+        this._cullWorldBoundVersion++;
+        this.object3D?._markCullDirty();
     }
 
     /** Per-renderShader memoization for skin-buffer binding (see nodeUpdate). */

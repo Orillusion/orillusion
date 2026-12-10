@@ -3,7 +3,7 @@
 
 ### Features
 
-* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass (meshes, and the instances of `InstanceDrawComponent` groups one by one), indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
+* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass (meshes, skinned meshes by a box that follows their pose, and the instances of `InstanceDrawComponent` groups one by one), indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
 * **texture:** KTX2 textures — Basis Universal (ETC1S / UASTC) transcoded to ASTC / BC7 / ETC2, and raw Vulkan-format payloads; 2D, cube, 2D array and cube array (`KTX2Loader`, `Res.loadKTX2Texture`, glTF `KHR_texture_basisu`)
 * **gltf:** `EXT_meshopt_compression` and `EXT_mesh_gpu_instancing`; instanced groups cast correct shadows, write the depth prepass and motion vectors, and follow `KHR_materials_variants`
 * **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
@@ -13,6 +13,7 @@
 * **material:** `LitMaterial.lightMap` / `lightMapIntensity`: baked lighting on the second UV set
 * **setting:** `Quality`: device class detection and matching settings (`Quality.detect`, `Quality.settings`, `Quality.canvasConfig`); `AdaptiveResolution` keeps the frame time by changing the render resolution (`Context3D.setPixelRatio`)
 * **inspector:** new package `@orillusion/inspector`: a panel with the scene tree, the transform, components and material of the selected object, and per-pass GPU timings
+* **animation:** `SkinnedMeshRenderer2.computePoseBound()`: the world-space box of a skinned mesh in its current pose
 * **profiling:** `GPUProfiler` (`GPUProfiler.of(engine.context3D)`) times every render graph pass on the GPU with timestamp queries
 * **test:** screenshot regression tests
 
