@@ -70,8 +70,8 @@ export let BsDF_frag: string = /*wgsl*/ `
       #if USEGI
           irradiance += getIrradiance().rgb ;
       #else
-          let MAX_REFLECTION_LOD  = f32(textureNumLevels(prefilterMap)) ;
-          irradiance += (globalUniform.skyExposure * textureSampleLevel(prefilterMap, prefilterMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
+          let MAX_REFLECTION_LOD  = f32(textureNumLevels(envMap)) ;
+          irradiance += (globalUniform.skyExposure * textureSampleLevel(envMap, envMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
       #endif
       // Irradiance is sampled linear; keep linear (no in-shader gamma)
       // so the SSS sum stays in linear HDR for the linear-to-sRGB

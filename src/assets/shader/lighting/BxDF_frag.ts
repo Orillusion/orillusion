@@ -113,9 +113,9 @@ export let BxDF_frag: string = /*wgsl*/ `
       #if USEGI
           irradiance += getIrradiance().rgb ;
       #else
-          let MAX_REFLECTION_LOD  = f32(textureNumLevels(prefilterMap)) ;
+          let MAX_REFLECTION_LOD  = f32(textureNumLevels(envMap)) ;
           #if USE_CASTREFLECTION
-              irradiance += globalUniform.hdrExposure * (globalUniform.skyExposure * textureSampleLevel(prefilterMap, prefilterMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
+              irradiance += globalUniform.hdrExposure * (globalUniform.skyExposure * textureSampleLevel(envMap, envMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
           #else
               useSphereReflection();
               irradiance = getReflectionsEnv(fragData.N,ORI_VertexVarying.vWorldPos.xyz,1.0) ;
@@ -176,7 +176,7 @@ export let BxDF_frag: string = /*wgsl*/ `
       // var kdLast = (1.0 - 0.04) * (1.0 - fragData.Metallic);    
       var iblDiffuseResult : vec3f ;
 
-      let MAX_LOD  = i32(textureNumLevels(prefilterMap)) ;
+      let MAX_LOD  = i32(textureNumLevels(envMap)) ;
       let mip = roughnessToMipmapLevel(fragData.Roughness,MAX_LOD) * f32(MAX_LOD) * 0.5;
     
       var indirectionDiffuse = indirectionDiffuse_Function(fragData.NoV,fragData.N,fragData.Metallic,fragData.Albedo.rgb,fragData.Roughness,fragData.Ao,fragData.F0);

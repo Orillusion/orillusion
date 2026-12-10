@@ -325,9 +325,9 @@ export let BRDF_frag: string = /*wgsl*/ `
 
     fn approximateSpecularIBL( specularColor:vec3<f32> , roughness:f32 , R:vec3<f32> , NoV:f32 ) -> vec3<f32> {
        
-        let MAX_REFLECTION_LOD  = i32(textureNumLevels(prefilterMap)) ;
+        let MAX_REFLECTION_LOD  = i32(textureNumLevels(envMap)) ;
         let mip = roughnessToMipmapLevel(roughness,MAX_REFLECTION_LOD) * f32(MAX_REFLECTION_LOD);
-        fragData.EnvColor = (textureSampleLevel(prefilterMap, prefilterMapSampler, getSpecularDominantDir(fragData.N,R,roughness) , mip ).rgb);
+        fragData.EnvColor = (textureSampleLevel(envMap, envMapSampler, getSpecularDominantDir(fragData.N,R,roughness) , mip ).rgb);
         fragData.EnvColor = globalUniform.skyExposure * (fragData.EnvColor);
         var envBRDF = textureSampleLevel(brdflutMap, brdflutMapSampler, vec2<f32>(NoV, roughness) , 0.0 ) ;
         return (specularColor.rgb * envBRDF.x + envBRDF.y) ;
@@ -410,10 +410,10 @@ export let BRDF_frag: string = /*wgsl*/ `
         let l = light.direction ;
    
         let NdotV = max(dot(n,v),0.0);
-        let MAX_REFLECTION_LOD  = f32(textureNumLevels(prefilterMap)) ;
+        let MAX_REFLECTION_LOD  = f32(textureNumLevels(envMap)) ;
         // let mip = roughnessToMipmapLevel(clearcoatAlpha,MAX_REFLECTION_LOD);
         let R = 2.0 * dot( v , n ) * n - v ;
-        var envIBL: vec3<f32> = globalUniform.skyExposure * (textureSampleLevel(prefilterMap, prefilterMapSampler, R , MAX_REFLECTION_LOD * clearcoatRoughnessFactor ).rgb) ;
+        var envIBL: vec3<f32> = globalUniform.skyExposure * (textureSampleLevel(envMap, envMapSampler, R , MAX_REFLECTION_LOD * clearcoatRoughnessFactor ).rgb) ;
         // envIBL = LinearToGammaSpace(envIBL);
 
         let clearCoat = materialUniform.clearcoatFactor ;
@@ -444,10 +444,10 @@ export let BRDF_frag: string = /*wgsl*/ `
 
     fn IBLEnv( V:vec3f , N:vec3f , Roughness : f32) -> vec3f 
     {
-        let MAX_REFLECTION_LOD  = i32(textureNumLevels(prefilterMap));
+        let MAX_REFLECTION_LOD  = i32(textureNumLevels(envMap));
         let mip = roughnessToMipmapLevel(Roughness,MAX_REFLECTION_LOD);
         let R = 2.0 * dot( V , N ) * N - V ;
-        var envIBL: vec3<f32> = textureSampleLevel(prefilterMap, prefilterMapSampler, R , mip ).rgb ;
+        var envIBL: vec3<f32> = textureSampleLevel(envMap, envMapSampler, R , mip ).rgb ;
         return envIBL;
     }
 

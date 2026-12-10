@@ -160,9 +160,9 @@ export let GrassShader = /* wgsl */`
         let grassColor = mix(materialUniform.grassBottomColor,materialUniform.grassTopColor * att * vec4<f32>(mainLightColor,1.0) , 1.0 - uv.y );
 
         var roughness = materialUniform.roughness ;
-        let MAX_REFLECTION_LOD  = f32(textureNumLevels(prefilterMap)) ;
+        let MAX_REFLECTION_LOD  = f32(textureNumLevels(envMap)) ;
         // Keep IBL in linear space so it accumulates with direct lighting; the swapchain does the single linear->sRGB encode on present
-        var irradiance = grassEnergy * globalUniform.skyExposure * textureSampleLevel(prefilterMap, prefilterMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb;
+        var irradiance = grassEnergy * globalUniform.skyExposure * textureSampleLevel(envMap, envMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb;
         let specular = vec3<f32>( pow(max(dot(viewDir, reflectDir), 0.0), (1.0 - roughness + 0.001) * 200.0 ) ) * mainLightColor * materialUniform.specular;
 
         var diffuse = color.rgb / PI * grassColor.rgb * directShadowVisibility[0] ;

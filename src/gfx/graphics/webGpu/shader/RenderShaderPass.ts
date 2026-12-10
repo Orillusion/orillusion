@@ -1223,12 +1223,14 @@ export class RenderShaderPass extends ShaderPassBase {
         const device = this._boundCtx!.device;
         this.bindGroupLayouts = [GlobalBindGroupLayout.getGlobalDataBindGroupLayout(this._boundCtx!)];
 
+        let sampledTextures = 0;
         // Binding Group 1 is Global , skip
         for (let i = 1; i < shaderReflection.groups.length; i++) {
             let shaderRefs = shaderReflection.groups[i];
             if (shaderRefs) {
                 let entries = this.getGroupLayout(i, shaderRefs);
                 this._groupsShaderReflectionVarInfos[i] = shaderRefs;
+                sampledTextures += entries.filter(e => e.texture && (e.visibility & GPUShaderStage.FRAGMENT)).length;
                 let layout = device.createBindGroupLayout({
                     entries,
                     label: `vs${this.vsName} fs${this.fsName} ${shaderRefs.length}`
@@ -1239,6 +1241,14 @@ export class RenderShaderPass extends ShaderPassBase {
                 // and 2 only. A pipeline layout takes a hole as it is.
                 this.bindGroupLayouts[i] = null;
             }
+        }
+
+        // The device would reject the layout with a message that names no material. Say which
+        // shader it is and what it binds; the fix is fewer texture maps on that material.
+        const maxSampledTextures = device.limits.maxSampledTexturesPerShaderStage;
+        if (sampledTextures > maxSampledTextures) {
+            const names = shaderReflection.groups.flatMap(group => (group || []).filter(v => v && /texture/.test(v.varType + ' ' + v.dataType)).map(v => v.varName));
+            console.error(`${this.fsName}: the fragment stage samples ${sampledTextures} textures, this device allows ${maxSampledTextures}. Bound: ${names.join(', ')}`);
         }
 
         let layouts = device.createPipelineLayout({

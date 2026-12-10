@@ -1,4 +1,3 @@
 {
-    "./benchmark/Sample_Matrix.ts": "a console benchmark of the matrix pool: it creates no canvas",
-    "./material/Sample_ExtensionTextures.ts": "one material binds 19 sampled textures; devices that allow 16 per stage reject it"
+    "./benchmark/Sample_Matrix.ts": "a console benchmark of the matrix pool: it creates no canvas"
 }

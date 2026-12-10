@@ -242,8 +242,8 @@ export let Hair_frag: string = /*wgsl*/ `
     #if USEGI
         irradiance += getIrradiance().rgb ;
     #else
-        let MAX_REFLECTION_LOD  = f32(textureNumLevels(prefilterMap)) ;
-        irradiance += (globalUniform.skyExposure * textureSampleLevel(prefilterMap, prefilterMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
+        let MAX_REFLECTION_LOD  = f32(textureNumLevels(envMap)) ;
+        irradiance += (globalUniform.skyExposure * textureSampleLevel(envMap, envMapSampler, fragData.N.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
     #endif
     irradiance = ORI_ShadingInput.SSS + (irradiance.rgb);
     fragData.Irradiance = irradiance.rgb ;

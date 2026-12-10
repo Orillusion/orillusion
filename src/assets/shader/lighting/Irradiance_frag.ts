@@ -3,6 +3,9 @@
  */
 export let Irradiance_frag: string = /*wgsl*/ `
 #include "IrradianceVolumeData_frag"
+// The probe volume exists with setting.gi.enable only. Without it nothing here is declared,
+// which keeps two sampled textures out of every lit pipeline.
+#if USEGI
     struct IrradianceField {
         probeStartPosition: vec4<f32>,
         probeCounts:vec4<f32>,
@@ -270,6 +273,6 @@ export let Irradiance_frag: string = /*wgsl*/ `
         irradiance *= irradianceData.indirectIntensity;
         return vec4<f32>(irradiance,1.0) ;
     }
-
+#endif
 `
 

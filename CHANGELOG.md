@@ -18,6 +18,7 @@
 * **render:** a scene capture with GPU culling on no longer fails to build its first lit pipeline (`SceneCapturePass` now runs after `ReflectionPass`)
 * **render:** reflection probes (`SphereReflection`) work again: a scene with one failed on its first frame, and materials with transmission did not compile for the probe
 * **material:** `HairMaterial` compiles again
+* **material:** a lit material binds 9 sampled textures without GI (was 12), so one with all seven glTF extension maps fits the 16 a device has to offer; going over the device's limit is reported with the material's shader and its textures
 * **material:** `LitSSSShader` (prefab skin materials) and `ReflectionMaterial` compile again
 * **post:** `SSRPost` works in a scene without a sky
 * **shader:** a `QuadShader` / `ViewQuad` created without shader names works; the GLSL converter handles `break` and `discard`
@@ -39,6 +40,7 @@
   * `GPUParticleSystem` — allocated a buffer and compiled a compute shader that was never dispatched, with no render path; use `@orillusion/particle`
   * `SkinMaterial` — no shader consumed its `USE_SUBSURFACE` define or subsurface uniforms, so it rendered exactly like `LitMaterial`; use `LitMaterial`
 * **material:** removed `ColorLitMaterial` and `GlassMaterial`: both threw in their constructor and their shaders did not compile; use `LitMaterial` (with `transmissionFactor` for glass)
+* **shader:** `EnvMap_frag` declares one environment cube map, `envMap`; the second binding `prefilterMap` always held the same texture and is gone. Custom shaders that include `EnvMap_frag` sample `envMap` / `envMapSampler` instead
 * **post:** removed the legacy `SSGIPost`, which produced no picture; use `SSGIPost2`
 * **post:** removed the empty, never-built `@orillusion/post` package (`packages/post`); post effects live in `@orillusion/core`
 

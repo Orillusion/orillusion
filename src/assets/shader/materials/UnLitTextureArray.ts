@@ -50,8 +50,8 @@ export let UnLitTextureArray: string = /*wgsl*/ `
         var transformUV2 = materialUniform.transformUV2;
 
         // var irradiance = vec3<f32>(0.0) ;
-        // let MAX_REFLECTION_LOD  = f32(textureNumLevels(prefilterMap)) ;
-        // irradiance += (globalUniform.skyExposure * textureSampleLevel(prefilterMap, prefilterMapSampler, ORI_VertexVarying.vWorldNormal.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
+        // let MAX_REFLECTION_LOD  = f32(textureNumLevels(envMap)) ;
+        // irradiance += (globalUniform.skyExposure * textureSampleLevel(envMap, envMapSampler, ORI_VertexVarying.vWorldNormal.xyz, 0.8 * (MAX_REFLECTION_LOD) ).rgb);
 
         graphicNode = graphicBuffer[u32(round(ORI_VertexVarying.index))];
         

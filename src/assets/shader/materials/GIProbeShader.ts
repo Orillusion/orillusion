@@ -26,6 +26,7 @@ export let GIProbeShader: string = /*wgsl*/ `
     fn frag(){
         probeID = i32(materialUniform.probeUniform.x);
         debugType = i32(materialUniform.probeUniform.y);
+        #if USEGI
         if(debugType == 0){
             ORI_ShadingInput.BaseColor = debugProbe(probeID);
         }else if(debugType == 1){
@@ -33,6 +34,7 @@ export let GIProbeShader: string = /*wgsl*/ `
         }else if(debugType == 2){
             ORI_ShadingInput.BaseColor = debugProbeDepth(probeID);
         }
+        #endif
         UnLit();
     }
     `;

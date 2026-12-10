@@ -692,11 +692,6 @@ export class RenderNode extends ComponentBase {
                         renderShader.setTexture(`envMap`, envMap);
                     }
 
-                    // if (!node._ignorePrefilterMap && renderShader.prefilterMap != envMap) {
-                    if (!renderShader.prefilterMap) {
-                        renderShader.setTexture(`prefilterMap`, envMap);
-                    }
-                    // }
 
                     let reflectionEntries = GlobalBindGroup.getReflectionEntries(view.scene);
                     if (reflectionEntries && reflectionEntries.reflectionMap) {

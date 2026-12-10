@@ -608,9 +608,9 @@ export let WaterShader: string = /*wgsl*/ `
         let R = vec3<f32>(R0.x, abs(R0.y), R0.z);
         // Blurred by the roughness finer than the ripples, plus the ripples a pixel averages
         // where they fade, so distant reflections soften instead of breaking into patches.
-        let maxLod = f32(textureNumLevels(prefilterMap));
+        let maxLod = f32(textureNumLevels(envMap));
         let roughness = clamp(materialUniform.look.y + (1.0 - resolved) * materialUniform.surface.w * 0.4 + fftRoughness, 0.0, 1.0);
-        let reflection = textureSampleLevel(prefilterMap, prefilterMapSampler, R, roughness * maxLod).rgb
+        let reflection = textureSampleLevel(envMap, envMapSampler, R, roughness * maxLod).rgb
             * globalUniform.skyExposure * materialUniform.reflectionIntensity;
         let cosV = clamp(dot(N, V), 0.0, 1.0);
         let fresnel = min(WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - cosV, 5.0), materialUniform.fresnelClamp);
@@ -640,7 +640,7 @@ export let WaterShader: string = /*wgsl*/ `
             let drift = vec2<f32>(0.04, 0.03) * materialUniform.waveTime;
             let lod = log2(max(footprint * WATER_FOAM_TEXELS / WATER_FOAM_TILE, 1.0));
             let turned = vec2<f32>(0.8 * worldPos.x - 0.6 * worldPos.z, 0.6 * worldPos.x + 0.8 * worldPos.z);
-            let sky = textureSampleLevel(prefilterMap, prefilterMapSampler, vec3<f32>(0.0, 1.0, 0.0), maxLod).rgb
+            let sky = textureSampleLevel(envMap, envMapSampler, vec3<f32>(0.0, 1.0, 0.0), maxLod).rgb
                 * globalUniform.skyExposure;
             let lit = sky + sunColor * (0.3 + 0.7 * max(dot(N, L), 0.0)) * 0.35;
             // Bubbles a little under the surface, along the view into the water: blurred, tinted.
@@ -660,7 +660,7 @@ export let WaterShader: string = /*wgsl*/ `
             let drift = vec2<f32>(0.3, 0.2) * materialUniform.waveTime;
             let n = 0.6 * waterNoise(worldPos.xz * 0.9 + drift) + 0.4 * waterNoise(worldPos.xz * 3.1 - drift);
             let foam = smoothstep(0.5, 0.65, 0.5 * n + 0.6 * pinch) * materialUniform.look.x;
-            let sky = textureSampleLevel(prefilterMap, prefilterMapSampler, vec3<f32>(0.0, 1.0, 0.0), maxLod).rgb
+            let sky = textureSampleLevel(envMap, envMapSampler, vec3<f32>(0.0, 1.0, 0.0), maxLod).rgb
                 * globalUniform.skyExposure;
             let foamColor = vec3<f32>(0.9) * (sky + sunColor * max(dot(N, L), 0.0) * 0.3);
             color = mix(color, foamColor, clamp(foam, 0.0, 1.0));
