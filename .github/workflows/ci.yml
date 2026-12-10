@@ -38,3 +38,33 @@ jobs:
     - name: Test in Electron
       run: pnpm run test:ci
       timeout-minutes: 60
+  samples:
+    # Loads every sample on a software rasterizer. Assets come from cdn.orillusion.com, so this
+    # job depends on the network and does not block a merge.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 10
+
+    - name: Setup node 22
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+
+    - name: Install deps
+      run: pnpm install
+
+    - name: Install Electron
+      run: node node_modules/electron/install.js
+
+    - name: Sample sweep
+      run: pnpm run test:samples:ci
+      env:
+        SAMPLE_SECONDS: 20
+      timeout-minutes: 90

@@ -9,10 +9,12 @@
 //
 // Samples load their models and textures from the dev server's `public` folder, which is not
 // part of the repository. Files missing there are fetched from SAMPLE_ASSETS
-// (https://cdn.orillusion.com/).
+// (https://cdn.orillusion.com/). A sample whose only trouble is an asset the server does not
+// have is listed but does not fail the sweep, and neither do the samples in known.json, which
+// names what is wrong with each.
 import { app, BrowserWindow, session } from 'electron/main'
 import { spawn } from 'child_process'
-import { readdirSync, writeFileSync, copyFileSync, existsSync, mkdirSync } from 'fs'
+import { readdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
@@ -26,6 +28,7 @@ const FILTER = process.env.SAMPLE_FILTER || ''
 const PAGE = 'test/samples/sample.html'
 const ASSETS = process.env.SAMPLE_ASSETS || 'https://cdn.orillusion.com/'
 // what the dev server answers itself
+const KNOWN = JSON.parse(readFileSync(join(__dirname, 'known.json'), 'utf8'))
 const SERVED = /^\/(src|samples|node_modules|test|packages|@|__)/
 
 function samples() {
@@ -48,6 +51,7 @@ const within = (promise, ms, otherwise) => Promise.race([promise, sleep(ms).then
 
 async function sweep() {
     const results = {}
+    const verdicts = {}
     const list = samples()
     session.defaultSession.webRequest.onBeforeRequest({ urls: [HOST + '/*'] }, (details, callback) => {
         const path = decodeURIComponent(new URL(details.url).pathname)
@@ -83,7 +87,10 @@ async function sweep() {
             if (state.last === 0) errors.push(`no frame in the last second (${state.frames} before)`)
         }
         results[target] = errors
-        console.log(`${errors.length ? '\x1b[31mFAIL' : '\x1b[32mok  '}\x1b[0m ${i + 1}/${list.length} ${target} (${((Date.now() - from) / 1000).toFixed(0)} s)${errors.length ? '\n     ' + errors.join('\n     ') : ''}`)
+        const assetOnly = errors.length > 0 && missing.length > 0 && errors.every(e => e.startsWith('asset ') || /status 404|could not be decoded|no frame in the last second|is not valid JSON|invalid GLB/.test(e))
+        const verdict = !errors.length ? 'ok' : KNOWN[target] ? 'known' : assetOnly ? 'asset' : 'FAIL'
+        verdicts[target] = verdict
+        console.log(`${verdict === 'ok' ? '\x1b[32mok   ' : verdict === 'FAIL' ? '\x1b[31mFAIL ' : '\x1b[33m' + verdict.padEnd(5)}\x1b[0m ${i + 1}/${list.length} ${target} (${((Date.now() - from) / 1000).toFixed(0)} s)${errors.length ? '\n     ' + errors.join('\n     ') : ''}`)
         if (process.env.SAMPLE_OUT) writeFileSync(process.env.SAMPLE_OUT, JSON.stringify(results, null, 1))
         win.webContents.off('render-process-gone', onGone)
         if (gone || !state) {
@@ -92,8 +99,10 @@ async function sweep() {
             win = createWindow()
         }
     }
-    const failed = Object.keys(results).filter(k => results[k].length)
-    console.log(`\n${list.length - failed.length} of ${list.length} samples ran clean`)
+    const count = v => Object.values(verdicts).filter(x => x === v).length
+    const failed = Object.keys(verdicts).filter(k => verdicts[k] === 'FAIL')
+    console.log(`\n${count('ok')} of ${list.length} samples ran clean, ${count('asset')} miss an asset, ${count('known')} have a known problem, ${failed.length} failed`)
+    for (const k of failed) console.log(`  ${k}`)
     close(failed.length ? 1 : 0)
 }
 

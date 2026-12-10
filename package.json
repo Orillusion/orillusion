@@ -50,6 +50,7 @@
         "test:manual": "xvfb-maybe -- electron --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader --no-sandbox test/ci/main_manual.js",
         "test:ci": "xvfb-maybe -- electron --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader --no-sandbox test/ci/main.js",
         "test:samples": "electron test/samples/sweep.mjs",
+        "test:samples:ci": "xvfb-maybe -- electron --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader --no-sandbox test/samples/sweep.mjs",
         "docs": "npm run docs:core && npm run docs:physics && npm run docs:physics-rapier && npm run docs:media && npm run docs:stats && npm run docs:particle && npm run docs:graphic && npm run docs:atmosphere",
         "docs:typedoc": "npx typedoc --plugin typedoc-plugin-markdown --tsconfig tsconfig.build.json --gitRevision main --hideBreadcrumbs --router member --readme none --excludeInternal --excludePrivate --excludeProtected --excludeExternals --sort source-order --out",
         "docs:core": "npm run docs:typedoc docs/api src/index.ts",
