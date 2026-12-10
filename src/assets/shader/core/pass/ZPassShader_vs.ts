@@ -34,6 +34,10 @@ export let ZPassShader_vs: string = /*wgsl*/ `
         ${SkeletonAnimation_shader.groupBindingAndFunctions(1, 0)}
     #endif
 
+    #if USE_SLOT_VERTEX
+        ORI_SLOT_VERTEX_DECL
+    #endif
+
     @vertex
     fn main(vertex: VertexAttributes) -> VertexOutput {
         #if USE_INSTANCEDRAW
@@ -45,6 +49,9 @@ export let ZPassShader_vs: string = /*wgsl*/ `
 
         var vertexPosition = vertex.position;
         var vertexNormal = vertex.normal;
+        #if USE_SLOT_VERTEX
+            ORI_SLOT_VERTEX
+        #endif
 
         #if USE_MORPHTARGETS
             ${MorphTarget_shader.getMorphTargetCalcVertex()}

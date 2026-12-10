@@ -13,6 +13,39 @@ import { UUID } from "../util/Global";
 import { Reference } from "../util/Reference";
 
 /**
+ * WGSL placed into a material's shader by {@link Material.setShaderSlots}.
+ *
+ * @group Material
+ */
+export interface ShaderSlots {
+    /**
+     * Statements in the vertex stage of every pass that draws the mesh (colour, depth
+     * prepass, shadow maps, motion vectors), before the vertex is transformed. They may
+     * change `vertexPosition` (`vec3<f32>`, object space) and read `vertex` (the vertex
+     * attributes) and `globalUniform` (`time`, `frame`, camera). The passes other than the
+     * colour pass know neither the material's uniforms nor its textures, so nothing else is
+     * available here; the vertex normal is not changed.
+     */
+    vertex?: string;
+    /** Functions and constants for {@link vertex}, at module scope of the same passes. */
+    vertexDeclarations?: string;
+    /**
+     * Statements at the end of the surface description, just before lighting. They may
+     * change `ORI_ShadingInput` (`BaseColor`, `Normal`, `Roughness`, `Metallic`,
+     * `EmissiveColor`, ...) and read `ORI_VertexVarying` (`fragUV0`, `vWorldPos`,
+     * `vWorldNormal`), `materialUniform` (with `slotParam0` .. `slotParam3`) and `globalUniform`.
+     */
+    surface?: string;
+    /**
+     * Statements after lighting, in the passes that write the picture. They may change
+     * `ORI_FragmentOutput.color` (premultiplied alpha).
+     */
+    color?: string;
+    /** Functions and constants for {@link surface} and {@link color}, at module scope. */
+    declarations?: string;
+}
+
+/**
  * Base class for all materials. A material owns a set of render shader passes
  * and exposes shared rendering state such as blend mode, cull mode and texture bindings.
  * @group Material
@@ -453,6 +486,67 @@ export class Material {
     /** Upload pending uniform changes to the GPU. */
     public applyUniform() {
         this._shader.applyUniform();
+    }
+
+    private _shaderSlots: ShaderSlots | null = null;
+
+    /** The slots set with {@link setShaderSlots}, or null. */
+    public get shaderSlots(): ShaderSlots | null {
+        return this._shaderSlots;
+    }
+
+    /**
+     * Put pieces of WGSL into the material's shader without writing a shader:
+     * `LitMaterial` and `UnLitMaterial` (and materials built on their shaders)
+     * have a slot in the vertex stage and two in the fragment stage.
+     *
+     * ```ts
+     * material.setShaderSlots({
+     *     // sway with height, in every pass that draws the mesh
+     *     vertex: `vertexPosition.x += sin(globalUniform.time * 0.002 + vertexPosition.y) * 0.1;`,
+     *     // stripes, lit like any other base colour
+     *     surface: `
+     *         let stripe = step(0.5, fract(ORI_VertexVarying.vWorldPos.y * materialUniform.slotParam0.x));
+     *         ORI_ShadingInput.BaseColor = vec4f(mix(ORI_ShadingInput.BaseColor.rgb, materialUniform.slotParam1.rgb, stripe), ORI_ShadingInput.BaseColor.a);`,
+     * });
+     * material.setSlotParam(0, new Vector4(4, 0, 0, 0));
+     * material.setSlotParam(1, new Vector4(1, 0.2, 0.1, 0));
+     * ```
+     *
+     * Changing the slots builds new pipelines; change {@link setSlotParam}
+     * values to animate. Pass null to remove the slots.
+     */
+    public setShaderSlots(slots: ShaderSlots | null): void {
+        this._shaderSlots = slots ? { ...slots } : null;
+        const shader = this._shader;
+        const vertex = !!(slots?.vertex || slots?.vertexDeclarations);
+        const fragment = !!(slots?.surface || slots?.color || slots?.declarations);
+        // The code first: a pass rebuilds when a define changes, and has to find it.
+        shader.setDefine('ORI_SLOT_VERTEX_DECL', (slots?.vertexDeclarations ?? '') as any);
+        shader.setDefine('ORI_SLOT_VERTEX', (slots?.vertex ?? '') as any);
+        shader.setDefine('ORI_SLOT_DECL', (slots?.declarations ?? '') as any);
+        shader.setDefine('ORI_SLOT_SURFACE', (slots?.surface ?? '') as any);
+        shader.setDefine('ORI_SLOT_COLOR', (slots?.color ?? '') as any);
+        if (fragment) for (let i = 0; i < 4; i++) shader.setUniformVector4(`slotParam${i}`, this._slotParams[i]);
+        shader.setDefine('USE_SLOT_VERTEX', vertex);
+        shader.setDefine('USE_SLOT_FRAGMENT', fragment);
+    }
+
+    private readonly _slotParams: Vector4[] = [new Vector4(), new Vector4(), new Vector4(), new Vector4()];
+
+    /**
+     * Set one of the four `vec4` values the fragment slots read as
+     * `materialUniform.slotParam0` .. `slotParam3`. Costs a uniform upload,
+     * no pipeline.
+     */
+    public setSlotParam(index: 0 | 1 | 2 | 3, value: Vector4): void {
+        this._slotParams[index].copy(value);
+        if (this._shader.getDefine('USE_SLOT_FRAGMENT')) this._shader.setUniformVector4(`slotParam${index}`, this._slotParams[index]);
+    }
+
+    /** The value last given to {@link setSlotParam}. */
+    public getSlotParam(index: 0 | 1 | 2 | 3): Vector4 {
+        return this._slotParams[index];
     }
 
     /**

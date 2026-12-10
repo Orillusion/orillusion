@@ -9,6 +9,7 @@
 * **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
 * **render:** HDR output: `canvasConfig.hdr` presents through an `rgba16float` canvas with extended tone mapping, so colors above white reach an HDR display
 * **core:** the engine runs in a worker on an `OffscreenCanvas` (`canvasConfig.canvas`), with input forwarded from the page (`InputSystem.forwardEvents` / `forward`) and the size set with `Context3D.resize`
+* **material:** shader slots: `material.setShaderSlots({ vertex, surface, color, ... })` puts WGSL into `LitMaterial` and `UnLitMaterial` without writing a shader; the vertex slot runs in the depth prepass, the shadow maps and the motion vectors too
 * **profiling:** `GPUProfiler` (`engine.context3D.gpuProfiler`) times every render graph pass on the GPU with timestamp queries
 * **test:** screenshot regression tests
 

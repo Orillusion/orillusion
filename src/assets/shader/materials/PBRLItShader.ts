@@ -64,6 +64,10 @@ export let PBRLItShader: string = /*wgsl*/ `
 
     var<private> debugOut : vec4f = vec4f(0.0) ;
 
+    #if USE_SLOT_FRAGMENT
+        ORI_SLOT_DECL
+    #endif
+
     fn vert(inputData:VertexAttributes) -> VertexOutput {
         ORI_Vert(inputData) ;
         return ORI_VertexOut ;
@@ -192,7 +196,11 @@ export let PBRLItShader: string = /*wgsl*/ `
         let face = select(-1.0, 1.0, ORI_VertexVarying.face);
         let normal = unPackRGNormal(Normal,1.0,face) ;
         ORI_ShadingInput.Normal = normal ;
-     
+
+        #if USE_SLOT_FRAGMENT
+            ORI_SLOT_SURFACE
+        #endif
+
         BxDFShading();
 
         #if USE_TRANSMISSION
@@ -529,6 +537,14 @@ export let PBRLItShader: string = /*wgsl*/ `
             let outAlpha = mix(outAlphaOpaque, cutoutAlpha, alphaMode);
             let outRGB = mix(dragonOpaqueRGB, cutoutRGB, alphaMode);
             ORI_FragmentOutput.color = vec4f(outRGB, outAlpha);
+        #endif
+        #endif
+
+        // Probe captures and depth-peel layers have their own outputs; the colour slot is for the picture.
+        #if USE_SLOT_FRAGMENT
+        #if USE_CASTREFLECTION
+        #else
+            ORI_SLOT_COLOR
         #endif
         #endif
     }

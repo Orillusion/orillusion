@@ -60,6 +60,10 @@ export let VelocityPass_shader: string = /*wgsl*/ `
     @group(1) @binding(auto)
     var<uniform> velocityData : VelocityData;
 
+    #if USE_SLOT_VERTEX
+        ORI_SLOT_VERTEX_DECL
+    #endif
+
     @vertex
     fn vert(vertex: VertexAttributes) -> VertexOutput {
         #if USE_INSTANCEDRAW
@@ -72,6 +76,9 @@ export let VelocityPass_shader: string = /*wgsl*/ `
 
         var vertexPosition = vertex.position;
         var vertexNormal = vertex.normal;
+        #if USE_SLOT_VERTEX
+            ORI_SLOT_VERTEX
+        #endif
 
         #if USE_MORPHTARGETS
             ${MorphTarget_shader.getMorphTargetCalcVertex()}

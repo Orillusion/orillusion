@@ -49,6 +49,13 @@ export let PhysicMaterialUniform_frag = /* wgsl */`
                   roughnessMapOffsetSize:vec4<f32>,
                   metallicMapOffsetSize:vec4<f32>,
                   aoMapOffsetSize:vec4<f32>,
+
+                  #if USE_SLOT_FRAGMENT
+                  slotParam0: vec4<f32>,
+                  slotParam1: vec4<f32>,
+                  slotParam2: vec4<f32>,
+                  slotParam3: vec4<f32>,
+                  #endif
               };
         #endif
       

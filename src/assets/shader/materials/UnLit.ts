@@ -22,6 +22,10 @@ export let UnLit: string = /*wgsl*/ `
     @group(1) @binding(1)
     var baseMap: texture_2d<f32>;
 
+    #if USE_SLOT_FRAGMENT
+        ORI_SLOT_DECL
+    #endif
+
     fn vert(inputData:VertexAttributes) -> VertexOutput {
         ORI_Vert(inputData) ;
         return ORI_VertexOut ;
@@ -60,7 +64,18 @@ export let UnLit: string = /*wgsl*/ `
             }
         #endif
 
+        #if USE_SLOT_FRAGMENT
+            ORI_SLOT_SURFACE
+        #endif
+
         UnLit();
+
+        #if USE_SLOT_FRAGMENT
+        #if USE_CASTREFLECTION
+        #else
+            ORI_SLOT_COLOR
+        #endif
+        #endif
     }
 `
 

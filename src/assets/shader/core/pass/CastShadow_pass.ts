@@ -25,6 +25,10 @@ struct VertexOutput {
 
 var<private> worldMatrix: mat4x4<f32>;
 
+#if USE_SLOT_VERTEX
+    ORI_SLOT_VERTEX_DECL
+#endif
+
 @vertex
 fn main(vertex:VertexAttributes) -> VertexOutput {
     // An InstanceDrawComponent draws instance i of a group; the group's
@@ -37,6 +41,9 @@ fn main(vertex:VertexAttributes) -> VertexOutput {
     worldMatrix = models.matrix[modelID];
     let shadowMatrix: mat4x4<f32> = globalUniform.projMat * globalUniform.viewMat;
     var vertexPosition = vertex.position.xyz;
+    #if USE_SLOT_VERTEX
+        ORI_SLOT_VERTEX
+    #endif
     var vertexNormal = vertex.normal.xyz;
 
     if (globalUniform.useRTE != 0) {
@@ -94,6 +101,10 @@ struct VertexOutput {
 
 var<private> worldMatrix: mat4x4<f32>;
 
+#if USE_SLOT_VERTEX
+    ORI_SLOT_VERTEX_DECL
+#endif
+
 @vertex
 fn main(vertex:VertexAttributes) -> VertexOutput {
     // An InstanceDrawComponent draws instance i of a group; the group's
@@ -106,6 +117,9 @@ fn main(vertex:VertexAttributes) -> VertexOutput {
     worldMatrix = models.matrix[modelID];
     let shadowMatrix: mat4x4<f32> = globalUniform.projMat * globalUniform.viewMat;
     var vertexPosition = vertex.position.xyz;
+    #if USE_SLOT_VERTEX
+        ORI_SLOT_VERTEX
+    #endif
 
     if (globalUniform.useRTE != 0) {
         UpdateWorldMatrixToRTE_PrivatePtr(modelID, &worldMatrix);

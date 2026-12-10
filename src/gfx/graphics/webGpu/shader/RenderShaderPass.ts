@@ -105,6 +105,8 @@ export class RenderShaderPass extends ShaderPassBase {
      */
     public reflectionMap: Texture;
 
+    /** Field names of the material uniform struct each group was laid out for. */
+    private _materialUniformFields: string[] = [];
     protected _sourceVS: string;
     protected _sourceFS: string;
     protected _destVS: string;
@@ -1264,9 +1266,21 @@ export class RenderShaderPass extends ShaderPassBase {
         // last good frame. The uniform groups keep their buffers, so they are
         // only created once (regenerating them would re-init the material
         // uniform buffer and detach the uniform nodes from it).
+        // The exception: a define that adds fields to the material's uniform struct (shader
+        // slots do). The buffer is then laid out again for the new list of fields.
         for (let i = 1; i <= 3; i++) {
-            if (this._groupsShaderReflectionVarInfos[i]) {
-                this.genGroups(i, this._groupsShaderReflectionVarInfos, i == this._textureGroup);
+            const infos = this._groupsShaderReflectionVarInfos[i];
+            if (infos) {
+                let fields = '';
+                for (const info of infos) {
+                    if (info && info.varType == `uniform` && this._bufferDic.get(info.varName)?.bufferType == GPUBufferType.MaterialDataUniformGPUBuffer) {
+                        fields += info.dataFields.map(f => f.name).join(',');
+                    }
+                }
+                const relaid = this._materialUniformFields[i] !== undefined && this._materialUniformFields[i] !== fields;
+                this._materialUniformFields[i] = fields;
+                this.genGroups(i, this._groupsShaderReflectionVarInfos, i == this._textureGroup || relaid);
+                if (relaid) this.materialDataUniformBuffer.onChange();
             }
         }
 

@@ -21,9 +21,17 @@ export let VertexFunction_vert: string = /*wgsl*/ `
 
     var<private> ORI_VertexOut: VertexOutput ;
 
+    #if USE_SLOT_VERTEX
+        ORI_SLOT_VERTEX_DECL
+    #endif
+
     fn ORI_Vert(vertex:VertexAttributes){
     var vertexPosition = vertex.position;
     var vertexNormal = vertex.normal;
+
+    #if USE_SLOT_VERTEX
+        ORI_SLOT_VERTEX
+    #endif
 
     // glTF 2.0 spec: skinned-mesh vertex positions are pre-transformed
     // into world-bind frame by the exporter, and the skinning matrix

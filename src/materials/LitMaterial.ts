@@ -85,6 +85,10 @@ export class LitMaterial extends Material {
         colorPass.setUniform(`roughnessMapOffsetSize`, sourceShader.getUniform(`roughnessMapOffsetSize`));
         colorPass.setUniform(`metallicMapOffsetSize`, sourceShader.getUniform(`metallicMapOffsetSize`));
         colorPass.setUniform(`aoMapOffsetSize`, sourceShader.getUniform(`aoMapOffsetSize`));
+        if (this.shaderSlots) {
+            for (let k = 0; k < 4; k++) litMaterial.setSlotParam(k as 0 | 1 | 2 | 3, this.getSlotParam(k as 0 | 1 | 2 | 3));
+            litMaterial.setShaderSlots(this.shaderSlots);
+        }
         return litMaterial;
     }
 
