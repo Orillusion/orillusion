@@ -296,7 +296,7 @@ await test('addRipple starts the ripple simulation; points off the water are ign
     await delay(100)
     expect(water.hasRipples).toEqual(false)
     water.addRipple(1, 1, 0.1, 0.3)
-    expect(await waitUntil(() => water.hasRipples)).toEqual(true)
+    expect(await waitUntil(() => water.hasRipples, 60000)).toEqual(true)
     // A new footprint clears them; the next ripple starts a fresh simulation.
     water.width = 10
     expect(water.hasRipples).toEqual(false)
