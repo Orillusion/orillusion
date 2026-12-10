@@ -2,6 +2,7 @@ import { GLSLLexer } from './GLSLLexer';
 import { GLSLPreprocessor } from './GLSLPreprocessor';
 import { GLSLSyntax } from './GLSLSyntax';
 import { WGSLTranslator } from './WGSLTranslator';
+import { GLSLHook } from './GLSLHook';
 
 /**
  * @internal
@@ -9,6 +10,25 @@ import { WGSLTranslator } from './WGSLTranslator';
  * @group GFX
  */
 export class ShaderConverter {
+    /**
+     * Let the engine compile shaders written in GLSL (sources that start
+     * with a `#version` line): they are converted to WGSL first.
+     *
+     * The converter is not imported by the shader compiler, so that
+     * applications without GLSL shaders do not carry it. Builds that contain
+     * the whole engine (the single-file bundles, the dev server) enable it by
+     * themselves; a tree-shaken application has to call this once before its
+     * first GLSL shader is compiled.
+     */
+    static enable(): void {
+        GLSLHook.convert = ShaderConverter.convertGLSL;
+    }
+
+    /** True when GLSL shaders are converted (see {@link enable}). */
+    static get enabled(): boolean {
+        return GLSLHook.convert !== null;
+    }
+
     /**
      * Shader type: Vertex stage
      */
@@ -76,3 +96,7 @@ export class ShaderConverterResult {
     public outputAttribute: Array<ShaderAttributeInfo> = [];
     public sourceCode: string = '';
 }
+
+// Wherever this module is loaded, GLSL shaders work: nothing changes for
+// builds that contain the whole engine.
+ShaderConverter.enable();

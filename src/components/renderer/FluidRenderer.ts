@@ -1,3 +1,5 @@
+import { OptionalPasses } from '../../gfx/renderJob/graph/OptionalPasses';
+import { FluidPass } from '../../gfx/renderJob/graph/passes/FluidPass';
 import { GPUBufferBase } from '../../gfx/graphics/webGpu/core/buffer/GPUBufferBase';
 import { Texture } from '../../gfx/graphics/webGpu/core/texture/Texture';
 import { Color } from '../../math/Color';
@@ -257,3 +259,6 @@ export class FluidRenderer extends ComponentBase {
         this._positionOffset = offset;
     }
 }
+
+// The pass `setting.render.fluid` adds to the render graph comes with this component.
+OptionalPasses.register('fluid', () => ({ FluidPass }));

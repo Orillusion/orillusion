@@ -29,6 +29,9 @@ jobs:
     - name: Test Build
       run: pnpm run build:test
 
+    - name: Bundle size (tree-shaking)
+      run: node scripts/bundle-size.mjs --dist --check
+
     - name: Install Electron
       run: node node_modules/electron/install.js
 

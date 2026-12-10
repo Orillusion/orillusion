@@ -3,20 +3,14 @@ import { Object3D } from '../core/entities/Object3D';
 import { Texture } from '../gfx/graphics/webGpu/core/texture/Texture';
 import { FileLoader } from '../loader/FileLoader';
 import { LoaderFunctions } from '../loader/LoaderFunctions';
-import { GLBParser } from '../loader/parser/gltf/GLBParser';
-import { GLTFParser } from '../loader/parser/gltf/GLTFParser';
-import { OBJParser } from '../loader/parser/OBJParser';
 import { BitmapTexture2D, TextureColorSpace } from '../textures/BitmapTexture2D';
 import { BitmapTextureCube } from '../textures/BitmapTextureCube';
 import { HDRTextureCube } from '../textures/HDRTextureCube';
-import { B3DMParser } from '../loader/parser/B3DMParser';
-import { I3DMParser } from "../loader/parser/I3DMParser";
-import { GLTF_Info } from '../loader/parser/gltf/GLTFInfo';
+import type { GLTF_Info } from '../loader/parser/gltf/GLTFInfo';
 import { HDRTexture } from '../textures/HDRTexture';
 import { LDRTextureCube } from '../textures/LDRTextureCube';
 import { BRDFLUTGenerate } from '../gfx/generate/BrdfLUTGenerate';
 import { Uint8ArrayTexture } from '../textures/Uint8ArrayTexture';
-import { AtlasParser } from '../loader/parser/AtlasParser';
 import { Reference } from '../util/Reference';
 import { Material } from '../materials/Material';
 import { Parser } from '../util/Global';
@@ -179,10 +173,13 @@ export class Res {
         let parser;
         let ext = url.substring(url.lastIndexOf('.')).toLowerCase();
         let loader = new FileLoader(this._ctx);
+        // The parsers are imported on first use: an application bundle keeps
+        // them in a chunk of their own, fetched when a model is loaded.
         if (ext == '.gltf') {
+            const { GLTFParser } = await import('../loader/parser/gltf/GLTFParser');
             parser = await loader.load(url, GLTFParser, loaderFunctions);
-
         } else {
+            const { GLBParser } = await import('../loader/parser/gltf/GLBParser');
             parser = await loader.load(url, GLBParser, loaderFunctions);
         }
         let obj = parser.data as Object3D;
@@ -207,6 +204,7 @@ export class Res {
         let ext = url.substring(url.lastIndexOf('.')).toLowerCase();
         let loader = new FileLoader(this._ctx);
         if (ext == ".obj") {
+            const { OBJParser } = await import('../loader/parser/OBJParser');
             parser = await loader.load(url, OBJParser, loaderFunctions);
         }
         let obj = parser.data as Object3D;
@@ -226,6 +224,7 @@ export class Res {
             return this._prefabPool.get(url) as Object3D;
         }
         let loader = new FileLoader(this._ctx);
+        const { B3DMParser } = await import('../loader/parser/B3DMParser');
         let parser = await loader.load(url, B3DMParser, loaderFunctions, userData);
         let obj = parser.data;
         this._prefabPool.set(url, obj);
@@ -243,6 +242,7 @@ export class Res {
             return this._prefabPool.get(url) as Object3D;
         }
         let loader = new FileLoader(this._ctx);
+        const { I3DMParser } = await import('../loader/parser/I3DMParser');
         let parser = await loader.load(url, I3DMParser, loaderFunctions, userData);
         let obj = parser.data;
         this._prefabPool.set(url, obj);
@@ -450,6 +450,7 @@ export class Res {
      */
     public async loadAtlas(url: string, loaderFunctions?: LoaderFunctions): Promise<TextureAtlas> {
         let loader = new FileLoader(this._ctx);
+        const { AtlasParser } = await import('../loader/parser/AtlasParser');
         let parser = await loader.load(url, AtlasParser, loaderFunctions, url);
         return parser.data as any as TextureAtlas;
     }

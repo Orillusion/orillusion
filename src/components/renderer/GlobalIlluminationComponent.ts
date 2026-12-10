@@ -9,6 +9,8 @@ import { Vector3 } from "../../math/Vector3";
 import { SphereGeometry } from "../../shape/SphereGeometry";
 import { ComponentBase } from "../ComponentBase";
 import { MeshRenderer } from "./MeshRenderer";
+import { OptionalPasses } from "../../gfx/renderJob/graph/OptionalPasses";
+import { GIPass } from "../../gfx/renderJob/graph/passes/GIPass";
 
 /**
  *
@@ -160,3 +162,6 @@ export class GlobalIlluminationComponent extends ComponentBase {
         }
     }
 }
+
+// The pass `setting.gi.enable` adds to the render graph comes with this component.
+OptionalPasses.register('gi', () => ({ GIPass }));

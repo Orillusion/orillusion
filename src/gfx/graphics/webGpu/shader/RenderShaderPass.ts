@@ -10,7 +10,7 @@ import { GPUBufferBase } from "../core/buffer/GPUBufferBase";
 import { UniformNode } from "../core/uniforms/UniformNode";
 import { Texture } from "../core/texture/Texture";
 import { bindCtx, Context3D } from "../Context3D";
-import { ShaderConverter } from "./converter/ShaderConverter";
+import { GLSLHook } from "./converter/GLSLHook";
 import { ShaderPassBase } from "./ShaderPassBase";
 import { ShaderStage } from "./ShaderStage";
 import { Preprocessor } from "./util/Preprocessor";
@@ -643,8 +643,11 @@ export class RenderShaderPass extends ShaderPassBase {
         // Anchor on `#version` followed by a digit at start-of-line
         // so we only catch the actual GLSL directive.
         if (/^\s*#version\s+\d/m.test(shader)) {
-            var wgsl = ShaderConverter.convertGLSL(shader);
-            shader = wgsl.sourceCode;
+            if (!GLSLHook.convert) {
+                throw new Error(`RenderShaderPass: shader ${stage == ShaderStage.vertex ? this.vsName : this.fsName} is written in GLSL, and the GLSL converter is not part of this bundle. `
+                    + 'Call ShaderConverter.enable() once at start-up (import { ShaderConverter } from "@orillusion/core").');
+            }
+            shader = GLSLHook.convert(shader).sourceCode;
         }
 
         for (const key in this.constValues) {

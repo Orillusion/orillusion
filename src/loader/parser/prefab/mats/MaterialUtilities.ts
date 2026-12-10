@@ -2,6 +2,7 @@ import { Color, Vector2, Vector3, Vector4 } from "../../../..";
 import { Context3D } from "../../../../gfx/graphics/webGpu/Context3D";
 import { Material } from "../../../../materials/Material";
 import { GetShader } from "../../../../util/SerializeDecoration";
+import { registerPrefabClasses } from "../PrefabClassRegistry";
 import { KV } from "../prefabData/KVData";
 import { PrefabTextureData } from "../prefabData/PrefabTextureData";
 import { ValueEnumType } from "../prefabData/ValueType";
@@ -30,6 +31,7 @@ export class MaterialUtilities {
         list = name.split(".");
         name = list[list.length - 1];
 
+        registerPrefabClasses();
         let shader = GetShader(name);
         if (shader) {
             let material = new Material();

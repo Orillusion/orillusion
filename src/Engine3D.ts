@@ -6,7 +6,8 @@ import { InputSystem } from './io/InputSystem';
 import { View3D } from './core/View3D';
 import { version } from '../package.json';
 
-import { Context3D, _registerDefaultCtxResolver } from './gfx/graphics/webGpu/Context3D';
+import { Context3D, _registerDefaultCtxResolver, _registerGpuContextFactory } from './gfx/graphics/webGpu/Context3D';
+import { GPUContextInstance } from './gfx/renderJob/GPUContext';
 
 import { GlobalBindGroup } from './gfx/graphics/webGpu/core/bindGroups/GlobalBindGroup';
 import { Interpolator } from './math/TimeInterpolator';
@@ -361,6 +362,7 @@ export class Engine3D {
         let inst = new Engine3D(descriptor.setting);
         await Engine3D._initSharedSubsystems(inst.setting);
         await inst._initInstance(descriptor);
+        await ForwardRendererJob.preload(inst.setting);
         return inst;
     }
 
@@ -694,3 +696,9 @@ export class Engine3D {
 // Installed at module load so gfx-layer code (Texture._ensureBound) can
 // fall back to the single-engine default ctx without importing Engine3D.
 _registerDefaultCtxResolver(Engine3D._soleContext);
+
+// GPUContext.ts registers this factory when it is loaded, but nothing imports
+// from that module by name, so a bundler honouring `sideEffects: false` drops
+// it together with its registration. Registering here keeps the module in
+// every bundle that contains the engine.
+_registerGpuContextFactory((ctx) => new GPUContextInstance(ctx));
