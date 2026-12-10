@@ -88,7 +88,8 @@ fn directShadowMaping(P:vec3<f32>, N:vec3<f32>, shadowBias: f32)  {
     if (shadowIndex >= 0 ) {
       var shadowMatrix:mat4x4<f32>;
       if(enableCSM && csmCount > 1){
-        for(var csm:i32 = 0; csm < csmCount; csm ++){
+        let cascades = clamp(i32(light.csmShadowMapNum), 1, csmCount);
+        for(var csm:i32 = 0; csm < cascades; csm ++){
           var csmShadowBias = globalUniform.csmShadowBias[csm];
           shadowMatrix = globalUniform.csmMatrix[csm];
           let csmShadowResult = directShadowMapingIndex(light, shadowMatrix, P, N, csm, csmShadowBias);

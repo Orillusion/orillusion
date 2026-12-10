@@ -2,6 +2,7 @@
 
 //TODO dynamic lights need fixed
 
+import { CSM } from '../../../../../../core/csm/CSM';
 import { IESProfilesPool } from "../../../../../../components/lights/IESProfiles";
 import { LightData } from "../../../../../../components/lights/LightData";
 import { Camera3D } from "../../../../../../core/Camera3D";
@@ -24,7 +25,7 @@ export class LightEntries {
 
     constructor(scene: Scene3D) {
         const setting = scene.view!.engine3D.setting;
-        const lightDataSize = LightData.lightSize + setting.shadow.maxCascades * 2;
+        const lightDataSize = LightData.lightSize + CSM.Cascades * 2;
 
         this.storageGPUBuffer = new StorageGPUBuffer(
             lightDataSize * setting.light.maxLight,
@@ -111,7 +112,8 @@ export class LightEntries {
         memory.writeFloat(light.shadowFar);
         memory.writeFloat(light.softness);
 
-        memory.writeArray(light.shadowBias);
-        memory.writeArray(light.normalBias);
+        // Exactly as many as the shader's arrays hold, whatever the light's own arrays hold.
+        for (let i = 0; i < CSM.Cascades; i++) memory.writeFloat(light.shadowBias[i] ?? 0);
+        for (let i = 0; i < CSM.Cascades; i++) memory.writeFloat(light.normalBias[i] ?? 0);
     }
 }

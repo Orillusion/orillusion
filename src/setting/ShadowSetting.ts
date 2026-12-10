@@ -103,7 +103,9 @@ export type ShadowSetting = {
     maxShadowMapHeight: number;
 
     /**
-     * max cascades for csm
+     * Cascades a directional light with cascaded shadow maps uses, and the most its
+     * `cascadeNum` can be set to: 1 to 4 (`CSM.Cascades`). Default 4. Fewer cascades
+     * cost fewer shadow passes and give coarser shadows in the distance.
      */
     maxCascades: number;
 

@@ -1,4 +1,5 @@
 import { Camera3D } from '../../core/Camera3D';
+import { CSM } from '../../core/csm/CSM';
 import { UUID } from '../../util/Global';
 import { RegisterComponent } from '../../util/SerializeDecoration';
 import { LightBase } from './LightBase';
@@ -61,6 +62,9 @@ export class DirectLight extends LightBase {
         this.shadowCamera.top = bound * 0.5;
         this.shadowCamera.near = 0.01;
         this.shadowCamera.far = bound;
+
+        // A cascade count chosen before the light joined a view may exceed what its engine allows.
+        if (this.cascadeNum > this._maxCascades()) this.cascadeNum = this._maxCascades();
 
         // The scene's first directional light (usually the sun) uses CSM by
         // default; an explicit `enableCSM` assignment is kept as is.
@@ -195,7 +199,7 @@ export class DirectLight extends LightBase {
         if (this._enableCSM != value) {
             if (value) {
                 if (this.cascadeNum == 0){
-                    this.cascadeNum = 4;
+                    this.cascadeNum = this._maxCascades();
                 }
             } else if (this.lightData.csmShadowMapIndex != -1) {
                 this.lightData.csmShadowMapIndex = -1;
@@ -205,14 +209,20 @@ export class DirectLight extends LightBase {
         }
     }
 
+    /** The most cascades this light may use: its engine's `setting.shadow.maxCascades`, 4 at most. */
+    private _maxCascades(): number {
+        const max = this.transform?.view3D?.engine3D?.setting.shadow.maxCascades ?? CSM.Cascades;
+        return Math.min(Math.max(Math.floor(max) || 1, 1), CSM.Cascades);
+    }
+
     /** Number of CSM cascades. */
     public get cascadeNum(): number{
         return this.lightData.csmShadowMapNum;
     }
 
-    /** Set the number of CSM cascades (min 1), rebuilding the cascade cameras. */
+    /** Set the number of CSM cascades, from 1 to `setting.shadow.maxCascades`, rebuilding the cascade cameras. */
     public set cascadeNum(value: number){
-        value = Math.max(value, 1);
+        value = Math.min(Math.max(Math.floor(value), 1), this._maxCascades());
         if (this.lightData.csmShadowMapNum != value) {
             this.csmShadowCamera = [];
             this.frustumCSM = new FrustumCSM(value);

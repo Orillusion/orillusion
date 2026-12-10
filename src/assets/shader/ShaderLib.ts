@@ -1,3 +1,4 @@
+import { CSM } from '../../core/csm/CSM';
 import { ClusterDebug_frag } from './materials/program/ClusterDebug_frag';
 import { CubeSky_Shader } from './sky/CubeSky_Shader';
 import { LightingFunction_frag } from './lighting/LightingFunction_frag';
@@ -103,7 +104,9 @@ export class ShaderLib {
         ShaderLib.register('FragmentVarying', FragmentVarying);
         ShaderLib.register('FragmentOutput', FragmentOutput);
 
-        ShaderLib.register('LightData', getLightData(seedSetting.shadow.maxCascades));
+        // The per-cascade arrays have room for the most cascades there can be, whatever each
+        // engine's `shadow.maxCascades` says: the shader source is shared by all engines.
+        ShaderLib.register('LightData', getLightData(CSM.Cascades));
         ShaderLib.register('ClusterLight', ClusterLight);
         ShaderLib.register('ShadingInput', ShadingInput);
         ShaderLib.register('IESProfiles_frag', IESProfiles_frag);

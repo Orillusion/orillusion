@@ -26,7 +26,9 @@ export let DirectShadow_frag: string = /*wgsl*/ `
                   visibility = 0.0;
                   var validCount = 0;
                   var totalWeight = 0.0;
-                  for(var csm: i32 = 0; csm < csmCount; csm++) {
+                  // The light's own cascades: it may use fewer than there is room for.
+                  let cascades = clamp(i32(light.csmShadowMapNum), 1, csmCount);
+                  for(var csm: i32 = 0; csm < cascades; csm++) {
                     shadowMatrix = globalUniform.shadowMatrix[shadowIndex + csm];
                     let csmShadowResult = directShadowMapingIndex(light, shadowMatrix, shadowIndex + csm, light.shadowBias[csm], light.normalBias[csm], dWorldPosDx, dWorldPosDy);
                     if(csmShadowResult.y < 0.5) {
@@ -34,7 +36,7 @@ export let DirectShadow_frag: string = /*wgsl*/ `
 
                       var weight:f32 = calcCSMBlendWeight(csmShadowResult.zw);
 
-                      if(validCount == 1 && csm == csmCount - 1){
+                      if(validCount == 1 && csm == cascades - 1){
                         visibility = 1.0 - weight + csmShadowResult.x * weight;
                         totalWeight = 1.0;
                       } else {

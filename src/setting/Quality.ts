@@ -95,19 +95,19 @@ export class Quality {
         switch (level) {
             case 'low':
                 return {
-                    shadow: { type: 'HARD', shadowSize: 1024, pointShadowSize: 512, maxShadowMapWidth: 1024, maxShadowMapHeight: 1024 },
+                    shadow: { type: 'HARD', shadowSize: 1024, pointShadowSize: 512, maxCascades: 2, maxShadowMapWidth: 1024, maxShadowMapHeight: 1024 },
                     render: { msaa: 0 },
                     reflectionSetting: { reflectionProbeMaxCount: 8, reflectionProbeSize: 128, width: 128 * 6, height: 8 * 128, enable: true },
                 };
             case 'medium':
                 return {
-                    shadow: { type: 'PCF', shadowSize: 2048, pointShadowSize: 1024, maxShadowMapWidth: 2048, maxShadowMapHeight: 2048 },
+                    shadow: { type: 'PCF', shadowSize: 2048, pointShadowSize: 1024, maxCascades: 3, maxShadowMapWidth: 2048, maxShadowMapHeight: 2048 },
                     render: { msaa: 0 },
                     reflectionSetting: { reflectionProbeMaxCount: 8, reflectionProbeSize: 256, width: 256 * 6, height: 8 * 256, enable: true },
                 };
             default:
                 return {
-                    shadow: { type: 'SOFT', shadowSize: 4096, pointShadowSize: 1024, maxShadowMapWidth: 4096, maxShadowMapHeight: 4096 },
+                    shadow: { type: 'SOFT', shadowSize: 4096, pointShadowSize: 1024, maxCascades: 4, maxShadowMapWidth: 4096, maxShadowMapHeight: 4096 },
                     render: { msaa: 4 },
                     reflectionSetting: { reflectionProbeMaxCount: 8, reflectionProbeSize: 256, width: 256 * 6, height: 8 * 256, enable: true },
                 };

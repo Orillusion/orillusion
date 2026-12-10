@@ -1,3 +1,4 @@
+import { CSM } from './core/csm/CSM';
 import { CanvasConfig } from './gfx/graphics/webGpu/CanvasConfig';
 import { Color } from './math/Color';
 import { EngineSetting } from './setting/EngineSetting';
@@ -340,6 +341,12 @@ export class Engine3D {
     constructor(settingOverride?: EngineSettingInit) {
         this.id = ++Engine3D._nextId;
         this.setting = _deepMerge(Engine3D._defaultSetting(), settingOverride);
+        // The shaders and the shadow map array are laid out for CSM.Cascades cascades at most.
+        const cascades = this.setting.shadow.maxCascades;
+        if (!(cascades >= 1 && cascades <= CSM.Cascades) || !Number.isInteger(cascades)) {
+            console.warn(`setting.shadow.maxCascades is ${cascades}; it has to be a whole number from 1 to ${CSM.Cascades}`);
+            this.setting.shadow.maxCascades = Math.min(Math.max(Math.floor(cascades) || CSM.Cascades, 1), CSM.Cascades);
+        }
         // Derive reflection attachment dimensions from probe size / count.
         // Done per-instance so each engine sizes its reflection GBuffer to
         // its own settings.

@@ -1,4 +1,5 @@
 import { BoundingBox } from '../../core/bound/BoundingBox';
+import { CSM } from '../../core/csm/CSM';
 import { EntityCollect } from '../../gfx/renderJob/collect/EntityCollect';
 import { Color } from '../../math/Color';
 import { Vector3 } from '../../math/Vector3';
@@ -116,10 +117,10 @@ export class LightBase extends ComponentBase implements ILight {
             if (!this.shadowMapWidth) this.shadowMapWidth = shadow.shadowSize;
             if (!this.shadowMapHeight) this.shadowMapHeight = shadow.shadowSize;
             if (!this.lightData.shadowBias || this.lightData.shadowBias.length === 0) {
-                this.lightData.shadowBias = new Array<number>(shadow.maxCascades).fill(0);
+                this.lightData.shadowBias = new Array<number>(CSM.Cascades).fill(0);
             }
             if (!this.lightData.normalBias || this.lightData.normalBias.length === 0) {
-                this.lightData.normalBias = new Array<number>(shadow.maxCascades).fill(0);
+                this.lightData.normalBias = new Array<number>(CSM.Cascades).fill(0);
             }
         }
         this.transform.onPositionChange = () => this.onPositionChange();

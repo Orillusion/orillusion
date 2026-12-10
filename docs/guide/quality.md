@@ -27,6 +27,7 @@ The levels set what the engine sets up itself:
 | | low | medium | high |
 | --- | --- | --- | --- |
 | Shadow map | 1024, hard | 2048, PCF | 4096, soft |
+| Shadow cascades | 2 | 3 | 4 |
 | Point shadow map | 512 | 1024 | 1024 |
 | Reflection probe | 128 | 256 | 256 |
 | MSAA | off | off | 4× |

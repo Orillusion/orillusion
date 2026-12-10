@@ -29,6 +29,7 @@
 * **material:** `LitSSSShader` (prefab skin materials) and `ReflectionMaterial` compile again
 * **post:** `SSRPost` works in a scene without a sky
 * **render:** with `gpuCull`, instanced groups are drawn (they were left out of the cached bundles), and a scene without a single plain mesh no longer throws
+* **shadow:** `setting.shadow.maxCascades` (1 to 4) is each engine's own and is what its directional lights use; any value but the first engine's used to overflow the light buffer
 * **shader:** a `QuadShader` / `ViewQuad` created without shader names works; the GLSL converter handles `break` and `discard`
 * **post:** effects added before `startRenderView` no longer throw
 
