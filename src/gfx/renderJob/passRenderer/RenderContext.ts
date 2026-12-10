@@ -3,6 +3,7 @@ import { WebGPUDescriptorCreator } from "../../graphics/webGpu/descriptor/WebGPU
 import { GPUContextInstance } from "../GPUContext";
 import { RTFrame } from "../frame/RTFrame";
 import type { GPUCullDraws } from "../cull/GPUCullSystem";
+import type { Camera3D } from "../../../core/Camera3D";
 import { RendererPassState } from "./state/RendererPassState";
 
 /**
@@ -25,6 +26,8 @@ export class RenderContext {
      *  on: {@link RenderNode.renderPass} then draws slotted nodes with
      *  `drawIndexedIndirect`. Null otherwise. */
     public gpuCull: GPUCullDraws | null = null;
+    /** Camera {@link gpuCull} was culled for, when it is not the view's camera (shadow, probe and capture cameras). */
+    public gpuCullCamera: Camera3D | null = null;
     private ctx: Context3D;
     private rendererPassStates: RendererPassState[];
     private rtFrame: RTFrame;

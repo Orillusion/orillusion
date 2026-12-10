@@ -8,6 +8,8 @@ import { OcclusionSystem } from '../../occlusion/OcclusionSystem';
 import { ClusterLightingBuffer } from '../../passRenderer/cluster/ClusterLightingBuffer';
 import { RenderContext } from '../../passRenderer/RenderContext';
 import { PassType } from '../../passRenderer/state/PassType';
+import { GPUCullPass } from './GPUCullPass';
+import { REFLECTION_CUBE_MAP } from './ReflectionPass';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { ClusterLightingPass } from './ClusterLightingPass';
 import { POINT_SHADOW_CUBE_ARRAY } from './PointShadowPass';
@@ -77,6 +79,11 @@ export class SceneCapturePass extends RenderGraphPass {
         // are how we tell the topo-sort "we need shadows first".
         b.read(MAIN_SHADOW_MAP);
         b.read(POINT_SHADOW_CUBE_ARRAY);
+        // The captured lit shaders bind the reflection map and its buffer,
+        // which ReflectionPass publishes. Without this edge the explicit
+        // dependency below pulled this pass ahead of ReflectionPass when
+        // GPU culling was on, and the first lit pipeline failed to build.
+        b.read(REFLECTION_CUBE_MAP);
 
         dependOnIfRegistered(b, 'GPUCullPass');
     }
@@ -139,6 +146,9 @@ export class SceneCapturePass extends RenderGraphPass {
         const gpu = view.engine3D.context3D.gpuContext;
         renderContext.gpu = gpu;
         renderContext.clean();
+        // With `setting.render.gpuCull`: the slots culled for the capture camera.
+        renderContext.gpuCull = GPUCullPass.cullFor(view, camera);
+        renderContext.gpuCullCamera = camera;
         renderContext.beginOpaqueRenderPass();
         const opaqueEncoder = renderContext.encoder;
 
@@ -169,6 +179,8 @@ export class SceneCapturePass extends RenderGraphPass {
         }
 
         renderContext.endRenderPass();
+        renderContext.gpuCull = null;
+        renderContext.gpuCullCamera = null;
     }
 
     protected _drawNodes(

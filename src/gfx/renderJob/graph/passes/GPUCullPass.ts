@@ -2,6 +2,8 @@ import { View3D } from '../../../../core/View3D';
 import { EntityCollect } from '../../collect/EntityCollect';
 import { RTResourceMap } from '../../frame/RTResourceMap';
 import { GPUCullSystem } from '../../cull/GPUCullSystem';
+import { GPUCullView } from '../../cull/GPUCullView';
+import { Camera3D } from '../../../../core/Camera3D';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { HIZ_PYRAMID } from './HiZPass';
 
@@ -42,6 +44,20 @@ export class GPUCullPass extends RenderGraphPass {
     /** The view's GPU cull system when `setting.render.gpuCull` registered this pass, else null. */
     public static systemOf(view: View3D): GPUCullSystem | null {
         return view.renderGraph?.getPass<GPUCullPass>('GPUCullPass')?.system ?? null;
+    }
+
+    /**
+     * The view's draw slots culled for another camera — a shadow, probe or
+     * capture camera, posed for this render — or null without GPU culling.
+     * Call before the render pass that draws from it is begun: the cull is a
+     * compute pass of its own.
+     */
+    public static cullFor(view: View3D, camera: Camera3D): GPUCullView | null {
+        const system = GPUCullPass.systemOf(view);
+        if (!system?.culledCamera) return null;
+        const cull = system.viewFor(camera);
+        cull.execute(camera);
+        return cull.culledCamera ? cull : null;
     }
 
     public setup(b: RenderGraphBuilder): void {

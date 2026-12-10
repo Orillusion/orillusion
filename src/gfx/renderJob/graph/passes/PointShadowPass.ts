@@ -18,6 +18,7 @@ import { RTFrame } from '../../frame/RTFrame';
 import { OcclusionSystem } from '../../occlusion/OcclusionSystem';
 import { RenderContext } from '../../passRenderer/RenderContext';
 import { PassType } from '../../passRenderer/state/PassType';
+import { GPUCullPass } from './GPUCullPass';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { dependOnIfRegistered, preInitPassPipelines } from './_helpers';
 
@@ -193,13 +194,17 @@ export class PointShadowPass extends RenderGraphPass {
         const renderContext = info.renderContext[face];
         renderContext.gpu = view.engine3D.context3D.gpuContext;
         renderContext.clean();
+
+        shadowCamera.onUpdate();
+        shadowCamera.transform.updateWorldMatrix(true);
+        // With `setting.render.gpuCull`: the slots culled for this face's camera.
+        renderContext.gpuCull = GPUCullPass.cullFor(view, shadowCamera);
+        renderContext.gpuCullCamera = shadowCamera;
+
         renderContext.beginOpaqueRenderPass();
 
         renderContext.encoder.setViewport(0, 0, this.shadowSize, this.shadowSize, 0.0, 1.0);
         renderContext.encoder.setScissorRect(0, 0, this.shadowSize, this.shadowSize);
-
-        shadowCamera.onUpdate();
-        shadowCamera.transform.updateWorldMatrix(true);
 
         // Pre-init: ensure shaders compile before draw
         for (const node of opaqueList) {
@@ -213,6 +218,8 @@ export class PointShadowPass extends RenderGraphPass {
         this._drawNodes(view, shadowCamera, renderContext, transparentList, occlusion);
 
         renderContext.endRenderPass();
+        renderContext.gpuCull = null;
+        renderContext.gpuCullCamera = null;
     }
 
     protected _drawNodes(

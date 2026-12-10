@@ -542,7 +542,7 @@ export class RenderNode extends ComponentBase {
                         ProfilerUtil.viewCount_tri(view, PassType[passType], lodInfo.indexCount / 3);
                         // Same GPU-culled indirect draw as renderPass2.
                         const gpuCull = renderContext.gpuCull;
-                        const offset = gpuCull ? gpuCull.getDrawOffset(this, i, view.camera) : -1;
+                        const offset = gpuCull ? gpuCull.getDrawOffset(this, i, renderContext.gpuCullCamera ?? view.camera) : -1;
                         if (offset >= 0)
                             gpu.drawIndexedIndirect(renderContext.encoder, gpuCull.drawCmdsBuffer.buffer, offset);
                         else
