@@ -98,8 +98,9 @@ class Compare {
     }
     toEqual(obj: any) {
         if (!isEqual(this.src, obj)) {
-            //console.error('[TEST] toEqual', this.src, obj)
-            throw new Error('toEqual')
+            let got = '', want = ''
+            try { got = JSON.stringify(this.src); want = JSON.stringify(obj) } catch { /* not serializable */ }
+            throw new Error(got && want && got.length + want.length < 400 ? `toEqual: got ${got}, expected ${want}` : 'toEqual')
         }
     }
     notEqual(obj: any) {
