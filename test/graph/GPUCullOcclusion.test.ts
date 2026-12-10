@@ -1,8 +1,8 @@
 import { test, expect, end } from '../util'
 import {
-    BlendMode, BoundingBox, BoxGeometry, CameraUtil, Color, DirectLight, Engine3D, GPUCullPass, GPUCullSystem, LitMaterial, MeshRenderer, Object3D, Scene3D, Vector3, View3D,
+    BlendMode, BoundingBox, BoxGeometry, CameraUtil, Color, DirectLight, Engine3D, GPUCullDrawList, GPUCullLatePass, GPUCullPass, GPUCullSystem, LitMaterial, MeshRenderer, Object3D, Scene3D, Vector3, View3D,
 } from '@orillusion/core';
-import { captureGrid, compareGrids, createVisualEngine, settle } from '../visual/VisualHarness';
+import { Baseline, captureGrid, compareGrids, createVisualEngine, settle } from '../visual/VisualHarness';
 
 // setting.render.gpuCullOcclusion (Hi-Z occlusion against the previous frame), and the passes
 // besides ColorPass that draw from the cull pass's indirect commands: pre-depth and transparent.
@@ -79,11 +79,14 @@ const expectDrawn = async (b: Built, name: string, want: number) => {
 };
 
 function countIndirectDraws(engine: Engine3D): { stop: () => number } {
+    // Draws recorded into the pass, plus the ones replayed from the cached bundles.
     const gpu: any = engine.context3D.gpuContext;
     const original = gpu.drawIndexedIndirect;
     let count = 0;
     gpu.drawIndexedIndirect = function (...args: any[]) { count++; return original.apply(this, args); };
-    return { stop: () => { gpu.drawIndexedIndirect = original; return count; } };
+    const list: any = GPUCullDrawList.prototype, draw = list.draw;
+    list.draw = function (...args: any[]) { const r = draw.apply(this, args); if (this.bundled) count += this.bundledDraws; return r; };
+    return { stop: () => { gpu.drawIndexedIndirect = original; list.draw = draw; return count; } };
 }
 
 const frustumOnly = await build({ gpuCull: true });
@@ -121,17 +124,79 @@ await test('occlusion does not change the image', async () => {
     if (d.max > 0.01) throw new Error(`image differs from the frustum-only render: max ${d.max.toFixed(4)}`);
 })
 
+/** The scene with the wall moved away, once the culling has caught up. */
+let open: Baseline;
+
 await test('occlusion follows the scene: the mesh comes back when the wall moves away, and is culled again when it returns', async () => {
     occ.objects.wall.y = 200;
     await settle(occ.engine, 6);
     await expectDrawn(occ, 'hidden', 1);
-    const open = await captureGrid(occ.engine, occ.view);
+    open = await captureGrid(occ.engine, occ.view);
     if (compareGrids(reference, open).max < 0.1) throw new Error('the image did not change after moving the wall away');
     occ.objects.wall.y = 2;
     await settle(occ.engine, 6);
     await expectDrawn(occ, 'hidden', 0);
     const d = compareGrids(reference, await captureGrid(occ.engine, occ.view));
     if (d.max > 0.01) throw new Error(`image did not come back: max ${d.max.toFixed(4)}`);
+})
+
+await test('a mesh that comes out from behind its occluder is drawn in that same frame', async () => {
+    const graph = (occ.engine.getRenderJob(occ.view) as any).graph;
+    const order: string[] = graph._compiled;
+    const late = graph.getPass('GPUCullLatePass') as GPUCullLatePass;
+    if (!late) throw new Error('GPUCullLatePass is not registered');
+    if (!(order.indexOf('HiZPass') < order.indexOf('GPUCullLatePass') && order.indexOf('GPUCullLatePass') < order.indexOf('TransmissionOpaquePass'))) {
+        throw new Error(`the late pass must run between HiZPass and the see-through passes: ${order.join(' > ')}`);
+    }
+    const system = cullSystem(occ);
+    const slot = system.getSlot(occ.nodes.hidden);
+    await expectDrawn(occ, 'hidden', 0);
+
+    // Stop the engine at the end of the first frame that sees the wall gone.
+    const execute = late.execute;
+    let stopped = false;
+    late.execute = function (ctx: any) {
+        execute.call(this, ctx);
+        if (!stopped) { stopped = true; occ.engine.pause(); }
+    };
+    try {
+        occ.objects.wall.y = 200;
+        const deadline = performance.now() + 20000;
+        while (!stopped) {
+            if (performance.now() > deadline) throw new Error('the late pass did not run');
+            await new Promise(r => setTimeout(r, 10));
+        }
+        await new Promise(r => setTimeout(r, 100));     // the rest of that frame
+        // The first test, against last frame's pyramid, still rejected the mesh: only then
+        // does the second one, against this frame's, look at it. It draws the mesh and counts
+        // it as visible.
+        if (!late.lateDraws) throw new Error('no second test ran');
+        const lateCommands = await readU32(occ.engine, late.lateDraws.drawCmdsBuffer.buffer, system.meshCount * 5);
+        const lateOf = (name: string) => lateCommands[system.getSlot(occ.nodes[name]) * 5 + 1];
+        const visibility = (await readU32(occ.engine, system.visibilityBuffer.buffer, system.meshCount))[slot];
+        const count = (await readU32(occ.engine, system.drawCountBuffer.buffer, 1))[0];
+        // "beside" is drawn by the first set already; the wall is out of the view up there.
+        if (lateOf('hidden') !== 1 || lateOf('beside') !== 0 || lateOf('wall') !== 0 || visibility !== 1 || count !== 2) {
+            throw new Error(`late commands: hidden ${lateOf('hidden')} (want 1), beside ${lateOf('beside')} (0), wall ${lateOf('wall')} (0); `
+                + `visibility of hidden ${visibility} (1); visible count ${count} (2)`);
+        }
+        // The first set of commands has it switched on now, for the passes after this one.
+        await expectDrawn(occ, 'hidden', 1);
+        // And it is in the picture of that very frame.
+        const d = compareGrids(open, await captureGrid(occ.engine, occ.view));
+        if (d.max > 0.01) throw new Error(`the mesh is missing from the frame it came into view: max ${d.max.toFixed(4)}`);
+    } finally {
+        late.execute = execute;
+        occ.engine.resume();
+    }
+    // From the next frame on the first test lets it through and the second has nothing to add.
+    await settle(occ.engine, 4);
+    await expectDrawn(occ, 'hidden', 1);
+    const lateCommands = await readU32(occ.engine, late.lateDraws.drawCmdsBuffer.buffer, system.meshCount * 5);
+    expect(lateCommands[slot * 5 + 1]).tobe(0);
+    occ.objects.wall.y = 2;
+    await settle(occ.engine, 6);
+    await expectDrawn(occ, 'hidden', 0);
 })
 
 await test('occlusion: a mesh in front of the wall, or sticking out past it, is drawn', async () => {
@@ -183,6 +248,49 @@ await test('a transparent wall does not occlude', async () => {
         // and what is behind it shows through
         const g = await captureGrid(b.engine, b.view);
         if (compareGrids(reference, g).max < 0.05) throw new Error('the transparent wall rendered like the opaque one');
+    } finally {
+        b.engine.dispose();
+    }
+})
+
+await test('a transparent mesh that comes out from behind its occluder is drawn in that same frame too', async () => {
+    const b = await build({ gpuCull: true, gpuCullOcclusion: true });
+    try {
+        const m = b.nodes.hidden.material as LitMaterial;
+        m.baseColor = new Color(0.9, 0.2, 0.2, 0.5);
+        m.blendMode = BlendMode.ALPHA; m.transparent = true;
+        await settle(b.engine, 8);
+        await expectDrawn(b, 'hidden', 0);
+        // What it looks like once the culling has caught up.
+        b.objects.wall.y = 200;
+        await settle(b.engine, 8);
+        const open = await captureGrid(b.engine, b.view);
+        b.objects.wall.y = 2;
+        await settle(b.engine, 8);
+        await expectDrawn(b, 'hidden', 0);
+        if (compareGrids(open, await captureGrid(b.engine, b.view)).max < 0.05) throw new Error('the wall hides nothing');
+
+        const late = (b.engine.getRenderJob(b.view) as any).graph.getPass('GPUCullLatePass') as GPUCullLatePass;
+        const execute = late.execute;
+        let stopped = false;
+        late.execute = function (ctx: any) {
+            execute.call(this, ctx);
+            if (!stopped) { stopped = true; b.engine.pause(); }
+        };
+        try {
+            b.objects.wall.y = 200;
+            const deadline = performance.now() + 20000;
+            while (!stopped) {
+                if (performance.now() > deadline) throw new Error('the late pass did not run');
+                await new Promise(r => setTimeout(r, 10));
+            }
+            await new Promise(r => setTimeout(r, 100));
+            const d = compareGrids(open, await captureGrid(b.engine, b.view));
+            if (d.max > 0.01) throw new Error(`the transparent mesh is missing from the frame it came into view: max ${d.max.toFixed(4)}`);
+        } finally {
+            late.execute = execute;
+            b.engine.resume();
+        }
     } finally {
         b.engine.dispose();
     }

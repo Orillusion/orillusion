@@ -67,6 +67,8 @@ export class RenderNode extends ComponentBase {
     protected __renderOrder: number = 0;//cameraDepth + _renderOrder
     protected _renderOrder: number = 0;
     protected _passInit: Map<PassType, boolean> = new Map<PassType, boolean>();
+    /** @internal Bumped whenever a node asks for its passes to be prepared again (see {@link preInit}). */
+    public static passInitVersion: number = 0;
     public isRenderOrderChange?: boolean;
     public needSortOnCameraZ?: boolean;
     protected _octreeBinder: { octree: Octree, entity: OctreeEntity };
@@ -652,6 +654,7 @@ export class RenderNode extends ComponentBase {
     }
 
     private noticeShaderChange() {
+        RenderNode.passInitVersion++;
         if (this.enable) {
             this.onEnable();
             this._passInit.forEach((v, k) => {

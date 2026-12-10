@@ -9,9 +9,11 @@ import { RTResourceMap } from '../../frame/RTResourceMap';
 import { OcclusionSystem } from '../../occlusion/OcclusionSystem';
 import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
+import { VisibleLayer } from '../../config/VisibleLayer';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { RenderGraphRenderTarget } from '../RenderGraphRenderTarget';
 import { GPUCullPass } from './GPUCullPass';
+import { GPUCullDrawList } from '../../cull/GPUCullDrawList';
 import { buildOpBundles, preInitPassPipelines } from './_helpers';
 
 /**
@@ -105,6 +107,11 @@ export class PreDepthPass extends RenderGraphPass {
         b.dependsOnIfPresent('GPUCullPass');
     }
 
+    /** Cached bundles of the GPU-culled draws; see {@link GPUCullDrawList}. */
+    protected _drawList: GPUCullDrawList | null = null;
+    /** The cached draw list of the last frame, when GPU culling drew it. For tests and debugging. */
+    public get gpuCullDrawList(): GPUCullDrawList | null { return this._drawList; }
+
     public execute(ctx: RenderGraphPassContext): void {
         const view = ctx.view;
         const occlusion = ctx.occlusion;
@@ -129,8 +136,15 @@ export class PreDepthPass extends RenderGraphPass {
 
         // With `setting.render.gpuCull` the prepass draws from the same
         // indirect commands as ColorPass, so a culled mesh costs nothing here either.
-        passState.gpuCull = GPUCullPass.systemOf(view);
-        this._drawOpaque(view, encoder, layered.opaque, occlusion, passState);
+        const gpuCull = GPUCullPass.systemOf(view);
+        passState.gpuCull = gpuCull;
+        if (gpuCull && view.engine3D.setting.render.gpuCullBundles !== false) {
+            if (this._drawList?.system !== gpuCull) this._drawList = new GPUCullDrawList(gpuCull, this._passType);
+            view.engine3D.context3D.gpuContext.bindCamera(encoder, camera);
+            this._drawList.draw(view, encoder, passState, layered.opaque, (this.layerMask & (camera?.cullingMask ?? VisibleLayer.All)) >>> 0);
+        } else {
+            this._drawOpaque(view, encoder, layered.opaque, occlusion, passState);
+        }
         passState.gpuCull = null;
 
         this._target.endPass(ctx, opened);

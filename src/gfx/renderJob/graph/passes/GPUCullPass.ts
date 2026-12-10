@@ -22,7 +22,11 @@ export const DRAW_COUNT_BUFFER = '_DrawCount';
  *   3. The passes that draw with the view camera (pre-depth, color, sorted
  *      transparent, OIT, depth peeling) then draw every slot with
  *      `drawIndexedIndirect` against `_DrawCmds`; culled slots carry
- *      `instanceCount = 0`.
+ *      `instanceCount = 0`. The opaque ones replay those draws from cached
+ *      bundles ({@link GPUCullDrawList}).
+ *   4. {@link ShadowPass} culls the same slots for each shadow camera
+ *      ({@link GPUCullSystem.viewFor}), and {@link GPUCullLatePass} draws
+ *      what the occlusion test, a frame behind, rejected wrongly.
  *
  * The output buffers (`_VisibilityBuffer`, `_DrawCmds`, `_DrawCount`) are
  * also published through the graph pool for other passes and for debugging.

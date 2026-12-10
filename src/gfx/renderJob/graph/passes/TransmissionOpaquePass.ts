@@ -49,6 +49,8 @@ export class TransmissionOpaquePass extends RenderGraphPass {
         // The depth pyramid is taken from the plain opaque scene: this pass
         // and the transparent ones after it draw surfaces one can see through.
         b.dependsOnIfPresent('HiZPass');
+        // Meshes the occlusion test let through late are opaque scene too.
+        b.dependsOnIfPresent('GPUCullLatePass');
     }
 
     public execute(ctx: RenderGraphPassContext): void {

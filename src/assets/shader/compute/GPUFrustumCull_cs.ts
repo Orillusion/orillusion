@@ -23,9 +23,18 @@
  * was on screen in that frame and the box was entirely in front of that
  * camera; everything else stays visible.
  *
+ * Late variant: run after the frame's opaque scene is drawn and its pyramid
+ * built. It looks only at the slots the first dispatch rejected, tests them
+ * again — frustum, then occlusion against this frame's pyramid — and writes
+ * a second set of commands that draws exactly the slots that turn out to be
+ * visible after all (and marks them in `visibility` / `drawCount`). Drawing
+ * that set makes up for the first test being a frame behind. The same slots
+ * are also switched on in the first set of commands, for the passes that
+ * draw from it later in the frame (the transparent ones).
+ *
  * @internal
  */
-const cullShader = (hiZ: boolean) => /*wgsl*/`
+const cullShader = (mode: 'frustum' | 'hiz' | 'late') => { const hiZ = mode !== 'frustum'; return /*wgsl*/`
     struct MeshMeta {
         boundsMinMatrixIdx: vec4<f32>,
         boundsMaxIndexCount: vec4<f32>,
@@ -59,6 +68,9 @@ const cullShader = (hiZ: boolean) => /*wgsl*/`
     @group(0) @binding(2) var<storage, read_write> visibility: array<u32>;
     @group(0) @binding(3) var<storage, read_write> drawCmds: array<DrawIndirectArgs>;
     @group(0) @binding(4) var<storage, read_write> drawCount: array<atomic<u32>, 1>;
+${mode === 'late' ? /*wgsl*/`
+    @group(0) @binding(6) var<storage, read_write> firstCmds: array<DrawIndirectArgs>;
+` : ''}
 ${hiZ ? /*wgsl*/`
     @group(0) @binding(5) var hizTex: texture_2d<f32>;
 
@@ -121,6 +133,10 @@ ${hiZ ? /*wgsl*/`
         let bMax = m.boundsMaxIndexCount.xyz;
 
         var visible: bool = bitcast<u32>(m.drawArgs.w) != 0u;
+${mode === 'late' ? /*wgsl*/`
+        // Only what the first dispatch left out; its commands already draw the rest.
+        visible = visible && visibility[i] == 0u;
+` : ''}
         if (visible) {
             for (var p: i32 = 0; p < 6; p = p + 1) {
                 let plane = cullSettings.frustumPlanes[p];
@@ -139,7 +155,14 @@ ${hiZ ? /*wgsl*/`
         if (visible) {
             atomicAdd(&drawCount[0], 1u);
         }
+${mode === 'late' ? /*wgsl*/`
+        if (visible) {
+            visibility[i] = 1u;
+            firstCmds[i].instanceCount = bitcast<u32>(m.drawArgs.z);
+        }
+` : /*wgsl*/`
         visibility[i] = select(0u, 1u, visible);
+`}
         drawCmds[i] = DrawIndirectArgs(
             bitcast<u32>(m.boundsMaxIndexCount.w),
             select(0u, bitcast<u32>(m.drawArgs.z), visible),
@@ -149,9 +172,11 @@ ${hiZ ? /*wgsl*/`
             bitcast<u32>(m.boundsMinMatrixIdx.w),
         );
     }
-`;
+`; };
 
 /** Frustum test only. @internal */
-export let GPUFrustumCull_cs: string = cullShader(false);
+export let GPUFrustumCull_cs: string = cullShader('frustum');
 /** Frustum test, then Hi-Z occlusion test against the previous frame's depth pyramid. @internal */
-export let GPUFrustumCullHiZ_cs: string = cullShader(true);
+export let GPUFrustumCullHiZ_cs: string = cullShader('hiz');
+/** Second look at the slots the Hi-Z variant rejected, against this frame's depth pyramid. @internal */
+export let GPUFrustumCullLate_cs: string = cullShader('late');

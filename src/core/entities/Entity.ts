@@ -62,6 +62,8 @@ export class Entity extends CEventDispatcher {
     protected _bound: IBound;
     protected _boundWorld: IBound;
     protected _isBoundChange: boolean = true;
+    /** @internal Bumped whenever the world bound is recomputed or replaced, for caches of it. */
+    public _boundVersion: number = 0;
     private _dispose: boolean = false;
 
     public get dispose(): boolean {
@@ -280,6 +282,7 @@ export class Entity extends CEventDispatcher {
         this._bound = value;
         this._boundWorld = this._bound.clone();
         this._isBoundChange = true;
+        this._boundVersion++;
     }
 
     private updateBound(): IBound {
@@ -291,6 +294,7 @@ export class Entity extends CEventDispatcher {
         if (this._isBoundChange) {
             BoundUtil.transformBound(this.transform.worldMatrix, this._bound as BoundingBox, this._boundWorld as BoundingBox);
             this._isBoundChange = false;
+            this._boundVersion++;
         }
         return this._boundWorld;
     }

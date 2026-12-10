@@ -6,6 +6,7 @@ import { FluidPass } from '../graph/passes/FluidPass';
 import { GBufferResourcePass } from '../graph/passes/GBufferResourcePass';
 import { GIPass } from '../graph/passes/GIPass';
 import { GPUCullPass } from '../graph/passes/GPUCullPass';
+import { GPUCullLatePass } from '../graph/passes/GPUCullLatePass';
 import { GUIPass } from '../graph/passes/GUIPass';
 import { HiZPass } from '../graph/passes/HiZPass';
 import { MotionVectorPass } from '../graph/passes/MotionVectorPass';
@@ -141,6 +142,12 @@ export class ForwardRendererJob extends RendererJob {
         // in the transmission pass, while the depth texture is attached).
         if (useWater) {
             this.graph.add(SceneLinearDepthPass);
+        }
+
+        // Occlusion culling tests against the previous frame; this draws the
+        // meshes that turn out to be in view in this one (see GPUCullLatePass).
+        if (useGPUCull && setting.render.gpuCullOcclusion && !setting.render.useLogDepth) {
+            this.graph.add(GPUCullLatePass);
         }
 
         // Transmission split: opaque-with-transmission deferred to

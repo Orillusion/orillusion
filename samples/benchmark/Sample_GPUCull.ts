@@ -4,8 +4,10 @@ import { BoxGeometry, Engine3D, Scene3D, CameraUtil, HoverCameraController, Obje
 
 // GPU-driven culling benchmark: a large field of high-poly spheres around the
 // camera, most of them outside the view. Compare
-//   ?gpuCull=1    (default) GPUCullPass + drawIndexedIndirect, culled meshes cost no vertex work
+//   ?gpuCull=1    (default) GPUCullPass + drawIndexedIndirect from cached bundles: culled meshes cost
+//                 no vertex work and no draw is recorded per frame
 //   ?gpuCull=0    every mesh is submitted and clipped by the GPU
+//   ?bundles=0    with gpuCull: record the indirect draws every frame instead
 //   ?occlusion=1  with gpuCull: also cull what the previous frame's depth hides (Hi-Z). Four
 //                 walls are added around the camera, hiding most of what is in view; they are
 //                 also added with ?walls=1 alone, to compare.
@@ -20,13 +22,14 @@ export class Sample_GPUCull {
         const count = Number(query.get('count') ?? 20000);
         const segments = Number(query.get('segments') ?? 48);
         const occlusion = gpuCull && query.get('occlusion') === '1';
+        const bundles = query.get('bundles') !== '0';
         const walls = occlusion || query.get('walls') === '1';
 
         const engine = await Engine3D.init({
             setting: {
                 pick: { enable: false },
                 shadow: { enable: false },
-                render: { gpuCull, gpuCullOcclusion: occlusion },
+                render: { gpuCull, gpuCullOcclusion: occlusion, gpuCullBundles: bundles },
             },
         });
 

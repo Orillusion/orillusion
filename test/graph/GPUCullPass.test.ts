@@ -1,6 +1,6 @@
 import { test, expect, end } from '../util'
 import {
-    BoundingBox, BoxGeometry, CameraUtil, Color, CylinderGeometry, DirectLight, Engine3D, GPUCullPass, GPUCullSystem, LitMaterial, MeshRenderer, Object3D,
+    BoundingBox, BoxGeometry, CameraUtil, Color, CylinderGeometry, DirectLight, Engine3D, GPUCullDrawList, GPUCullPass, GPUCullSystem, LitMaterial, MeshRenderer, Object3D,
     Scene3D, Vector3, View3D,
 } from '@orillusion/core';
 import { captureGrid, compareGrids, createVisualEngine, settle } from '../visual/VisualHarness';
@@ -77,11 +77,14 @@ async function commandsOf(b: Built, name: string, draws: number = 1): Promise<nu
 }
 
 function countIndirectDraws(engine: Engine3D): { stop: () => number } {
+    // Draws recorded into the pass, plus the ones replayed from the cached bundles.
     const gpu: any = engine.context3D.gpuContext;
     const original = gpu.drawIndexedIndirect;
     let count = 0;
     gpu.drawIndexedIndirect = function (...args: any[]) { count++; return original.apply(this, args); };
-    return { stop: () => { gpu.drawIndexedIndirect = original; return count; } };
+    const list: any = GPUCullDrawList.prototype, draw = list.draw;
+    list.draw = function (...args: any[]) { const r = draw.apply(this, args); if (this.bundled) count += this.bundledDraws; return r; };
+    return { stop: () => { gpu.drawIndexedIndirect = original; list.draw = draw; return count; } };
 }
 
 const on = await build(true);

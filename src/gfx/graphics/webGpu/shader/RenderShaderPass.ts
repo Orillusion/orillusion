@@ -41,6 +41,13 @@ import { PipelinePool } from "../PipelinePool";
 export class RenderShaderPass extends ShaderPassBase {
 
     /**
+     * @internal
+     * Bumped whenever this pass gets another pipeline or bind group. Cached
+     * render bundles record both, so they compare this to know they are stale.
+     */
+    public _bindingVersion: number = 0;
+
+    /**
      * The type of pass (color, shadow, OIT accumulation, depth peel, …).
      */
     public passType: PassType = PassType.COLOR;
@@ -607,6 +614,7 @@ export class RenderShaderPass extends ShaderPassBase {
      */
     public setBindGroup(groupIndex: number, group: GPUBindGroup) {
         this.bindGroups[groupIndex] = group;
+        this._bindingVersion++;
     }
 
     /**
@@ -963,6 +971,7 @@ export class RenderShaderPass extends ShaderPassBase {
                 entries: entries
             });
             this.bindGroups[groupIndex] = gpubindGroup;
+            this._bindingVersion++;
         }
     }
 
@@ -1161,6 +1170,7 @@ export class RenderShaderPass extends ShaderPassBase {
         // canvas) produce incompatible pipelines, so they must cache
         // separately.
         const pipelineKey = `${this.shaderVariant}|${RenderShaderPass._attachmentKey(renderPassState)}|a2c${shaderState.alphaToCoverageEnabled ? 1 : 0}|ucd${shaderState.unclippedDepth ? 1 : 0}`;
+        this._bindingVersion++;
         let pipeline = PipelinePool.getSharePipeline(ctx, pipelineKey);
         if (pipeline) {
             this.pipeline = pipeline;
@@ -1455,6 +1465,7 @@ export class RenderShaderPass extends ShaderPassBase {
             }
         }
 
+        this._bindingVersion++;
         this.bindGroups.length = 0;
         this.shaderState = null;
         this.textures = null;

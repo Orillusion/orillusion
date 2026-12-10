@@ -256,6 +256,7 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
                         // skin entries — without this, frame 0 renders
                         // skinned meshes at degenerate positions.
                         (renderShader as any).pipeline = null;
+                        renderShader._bindingVersion++;
                         (renderShader as any)._valueChange = true;
                     }
                     this._skinBoundShaders.add(renderShader);

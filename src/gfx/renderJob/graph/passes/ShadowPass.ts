@@ -18,6 +18,10 @@ import { RTFrame } from '../../frame/RTFrame';
 import { OcclusionSystem } from '../../occlusion/OcclusionSystem';
 import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
+import { GPUCullDrawFilter, GPUCullDrawList } from '../../cull/GPUCullDrawList';
+import { GPUCullView } from '../../cull/GPUCullView';
+import { GPUCullPass } from './GPUCullPass';
+import { VisibleLayer } from '../../config/VisibleLayer';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { buildOpBundles, buildTrBundles, dependOnIfRegistered, preInitPassPipelines } from './_helpers';
 
@@ -32,6 +36,17 @@ import { buildOpBundles, buildTrBundles, dependOnIfRegistered, preInitPassPipeli
 export const MAIN_SHADOW_MAP = '_MainShadowMap';
 
 type ShadowKind = 'all' | 'static' | 'dynamic';
+
+/** What every shadow render leaves out: nodes and materials that cast no shadow. */
+const CASTERS: GPUCullDrawFilter = {
+    node: (node) => !node.castShadow,
+    material: (material) => !material.castShadow,
+};
+/** The dynamic layer of the static cache also leaves out the static casters. */
+const DYNAMIC_CASTERS: GPUCullDrawFilter = {
+    node: (node) => !node.castShadow || node.shadowCacheMode === 'static',
+    material: (material) => !material.castShadow,
+};
 
 /**
  * Directional + cascade shadow map renderer. Owns the shadow array
@@ -63,6 +78,8 @@ export class ShadowPass extends RenderGraphPass {
     protected _forceUpdate = false;
 
     protected _debugProbeDone = false;
+    /** The transparent list of the shadow camera being rendered, to tell the two lists apart. */
+    protected _transparentNodes: RenderNode[] | null = null;
     protected readonly _shadowPos = new Vector3();
     protected readonly _shadowCameraTarget = new Vector3();
 
@@ -235,10 +252,25 @@ export class ShadowPass extends RenderGraphPass {
         // which renderers cast into this shadow map. Default
         // layerMask=All keeps the old "every node casts shadow" path.
         const layered = this.collectLayered(view, shadowCamera);
+        shadowCamera.transform.updateWorldMatrix();
+
+        // With `setting.render.gpuCull` the slots of the view's cull system are
+        // culled once more, for this shadow camera, and the casters drawn from
+        // those commands. The static layer is not: it is rendered once and has
+        // to hold every static caster.
+        const system = kind !== 'static' ? GPUCullPass.systemOf(view) : null;
+        let cull: GPUCullView | null = null;
+        if (system?.culledCamera) {
+            cull = system.viewFor(shadowCamera);
+            cull.execute(shadowCamera);
+        }
+        state.camera3D = shadowCamera;
+        state.gpuCull = cull;
+        this._activeCull = cull?.culledCamera ? cull : null;
+
         const command = gpu.beginCommandEncoder();
         const encoder = gpu.beginRenderPass(command, state);
 
-        shadowCamera.transform.updateWorldMatrix();
         if (OcclusionSystem.enable) {
             occlusion.update(shadowCamera, view.scene);
             // Build a transient CollectInfo for the occlusion API; the
@@ -251,6 +283,7 @@ export class ShadowPass extends RenderGraphPass {
         gpu.bindCamera(encoder, shadowCamera);
 
         if (kind === 'all') {
+            this._transparentNodes = layered.transparent;
             const opBundles = buildOpBundles(view, shadowCamera, this._passType, state, undefined, true);
             const trBundles = buildTrBundles(view, shadowCamera, this._passType, state, undefined, true);
             if (opBundles.length > 0) encoder.executeBundles(opBundles);
@@ -258,19 +291,42 @@ export class ShadowPass extends RenderGraphPass {
             if (trBundles.length > 0) encoder.executeBundles(trBundles);
             this._drawShadowNodes(view, shadowCamera, encoder, layered.transparent, kind);
         } else {
+            this._transparentNodes = layered.transparent;
             this._drawShadowNodes(view, shadowCamera, encoder, layered.opaque, kind);
             this._drawShadowNodes(view, shadowCamera, encoder, layered.transparent, kind);
         }
 
         gpu.endPass(encoder);
         gpu.endCommandEncoder(command);
+        state.gpuCull = null;
+        this._activeCull = null;
     }
+
+    /** Cull view of the shadow camera being rendered, when its casters are GPU-culled. */
+    protected _activeCull: GPUCullView | null = null;
+    /** Cached bundles of the GPU-culled casters, per shadow map layer: opaque list, transparent list. */
+    protected readonly _drawLists = new Map<RendererPassState, GPUCullDrawList[]>();
+
+    /** The cached draw lists of a shadow camera's last render, when GPU culling drew it. For tests and debugging. */
+    public gpuCullDrawLists(state: RendererPassState): GPUCullDrawList[] | undefined { return this._drawLists.get(state); }
+    public get rendererPassStates(): RendererPassState[] { return this._rendererPassStates; }
 
     protected _drawShadowNodes(view: View3D, shadowCamera: Camera3D, encoder: GPURenderPassEncoder, nodes: RenderNode[], kind: ShadowKind): void {
         if (!nodes) return;
         GlobalBindGroup.updateCameraGroup(shadowCamera);
         view.engine3D.context3D.gpuContext.bindCamera(encoder, shadowCamera);
         const render = view.engine3D.setting.render;
+        const cull = this._activeCull, state = this._activeRendererPassState!;
+        if (cull && render.gpuCullBundles !== false) {
+            let lists = this._drawLists.get(state);
+            if (!lists || lists[0].system !== cull) {
+                this._drawLists.set(state, lists = [new GPUCullDrawList(cull, this._passType), new GPUCullDrawList(cull, this._passType)]);
+            }
+            const which = nodes === this._transparentNodes ? 1 : 0;
+            const listKey = (this.layerMask & (shadowCamera.cullingMask ?? VisibleLayer.All)) >>> 0;
+            lists[which].draw(view, encoder, state, nodes, listKey, undefined, kind === 'dynamic' ? DYNAMIC_CASTERS : CASTERS);
+            return;
+        }
         const max = Math.min(nodes.length, render.drawOpMax);
         for (let i = render.drawOpMin; i < max; ++i) {
             const node = nodes[i];

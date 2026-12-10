@@ -6,7 +6,7 @@ import { Context3D } from "../../../graphics/webGpu/Context3D";
 import { Texture } from "../../../graphics/webGpu/core/texture/Texture";
 import { RTDescriptor } from "../../../graphics/webGpu/descriptor/RTDescriptor";
 import { RTFrame } from "../../frame/RTFrame";
-import type { GPUCullSystem } from "../../cull/GPUCullSystem";
+import type { GPUCullDraws } from "../../cull/GPUCullSystem";
 
 /**
  * @internal
@@ -37,7 +37,7 @@ export class RendererPassState {
      *  GPU: {@link RenderNode.renderPass2} then issues `drawIndexedIndirect`
      *  from this system's command buffer instead of a direct draw. Null
      *  outside such a draw loop. */
-    public gpuCull: GPUCullSystem | null = null;
+    public gpuCull: GPUCullDraws | null = null;
     public rtFrame: RTFrame;
     public renderPassDescriptor: GPURenderPassDescriptor;
     public renderBundleEncoderDescriptor: GPURenderBundleEncoderDescriptor;

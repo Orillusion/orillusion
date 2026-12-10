@@ -4,6 +4,7 @@ import { GlobalBindGroup } from '../../../graphics/webGpu/core/bindGroups/Global
 import { ClusterLightingBuffer } from '../../passRenderer/cluster/ClusterLightingBuffer';
 import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
+import { VisibleLayer } from '../../config/VisibleLayer';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { BeginPassOptions, RenderGraphRenderTarget } from '../RenderGraphRenderTarget';
 import { buildOpBundles, dependOnIfRegistered } from './_helpers';
@@ -15,7 +16,12 @@ import { MAIN_SHADOW_MAP } from './ShadowPass';
 import { POINT_SHADOW_CUBE_ARRAY } from './PointShadowPass';
 import { REFLECTION_CUBE_MAP } from './ReflectionPass';
 import { DDGI_DEPTH_MAP, DDGI_IRRADIANCE_MAP } from './GIPass';
-import { drawNodesEncoder, TRANSPARENT_DRAW_CTX, TransparentDrawContext } from './_transparentDraw';
+import { drawNodesEncoder, hasTransmission, TRANSPARENT_DRAW_CTX, TransparentDrawContext } from './_transparentDraw';
+import { GPUCullDrawFilter, GPUCullDrawList } from '../../cull/GPUCullDrawList';
+import { preInitPassPipelines } from './_helpers';
+
+/** The opaque half leaves refracting materials to TransmissionOpaquePass. */
+const OPAQUE_FILTER: GPUCullDrawFilter = { firstMaterial: hasTransmission };
 
 // Re-export the shared draw-context contract through ColorPass so users
 // hitting the package barrel (`@orillusion/core`) can resolve
@@ -78,6 +84,8 @@ export class ColorPass extends RenderGraphPass {
 
     protected readonly _passType: PassType = PassType.COLOR;
     protected readonly _giEnabled: boolean;
+    /** Cached bundles of the GPU-culled draws; see {@link GPUCullDrawList}. */
+    protected _drawList: GPUCullDrawList | null = null;
 
     constructor(public readonly config: { giEnabled: boolean } = { giEnabled: false }) {
         super();
@@ -185,21 +193,37 @@ export class ColorPass extends RenderGraphPass {
             // are drawn with drawIndexedIndirect (see RenderNode.renderPass2).
             // The hook is cleared right after: the pass state is shared with
             // the transparent halves, which keep the direct draw path.
-            passState.gpuCull = this._getGPUCull(view);
-            drawNodesEncoder(
-                view,
-                encoder,
-                passState,
-                layered.opaque,
-                cluster,
-                { transmissionFilter: 'exclude', passType: this._passType },
-            );
+            const gpuCull = this._getGPUCull(view);
+            passState.gpuCull = gpuCull;
+            if (gpuCull && view.engine3D.setting.render.gpuCullBundles !== false) {
+                // The slots' draws repeat frame after frame: replay them from bundles.
+                if (this._drawList?.system !== gpuCull) this._drawList = new GPUCullDrawList(gpuCull, this._passType);
+                preInitPassPipelines(view, this._passType, passState, cluster);
+                this._drawList.draw(view, encoder, passState, layered.opaque, this._listKey(view), cluster, OPAQUE_FILTER);
+            } else {
+                drawNodesEncoder(
+                    view,
+                    encoder,
+                    passState,
+                    layered.opaque,
+                    cluster,
+                    { transmissionFilter: 'exclude', passType: this._passType },
+                );
+            }
             passState.gpuCull = null;
         }
 
         this._target.endPass(ctx, opened);
         this._passState = null;
     }
+
+    /** What {@link collectLayered} filters the node lists by. */
+    protected _listKey(view: View3D): number {
+        return (this.layerMask & (view.camera?.cullingMask ?? VisibleLayer.All)) >>> 0;
+    }
+
+    /** The cached draw list of the last frame, when GPU culling drew it. For tests and debugging. */
+    public get gpuCullDrawList(): GPUCullDrawList | null { return this._drawList; }
 
     /** The view's GPU cull system when `setting.render.gpuCull` registered
      *  {@link GPUCullPass}, else null. Override to return null to keep a
