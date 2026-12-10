@@ -255,6 +255,8 @@ export interface InstancingDemoOptions {
     instanced?: boolean;
     /** Compress all views with meshopt; ROTATION then uses int16 + QUATERNION filter. */
     meshopt?: boolean;
+    /** Add a KHR_materials_variants variant "green" that gives the boxes a green material. */
+    variants?: boolean;
 }
 
 /**
@@ -265,7 +267,7 @@ export interface InstancingDemoOptions {
  * without instancing.
  */
 export async function buildInstancingDemoGLB(options: InstancingDemoOptions = {}): Promise<InstancingDemoInfo> {
-    const { columns = 6, rows = 3, instanced = true, meshopt = false } = options;
+    const { columns = 6, rows = 3, instanced = true, meshopt = false, variants = false } = options;
     if (meshopt) await MeshoptEncoder.ready;
     const w = new GLBWriter(meshopt);
     const count = columns * rows;
@@ -296,6 +298,11 @@ export async function buildInstancingDemoGLB(options: InstancingDemoOptions = {}
     };
 
     const used: string[] = [];
+    if (variants) {
+        json.materials.push({ name: 'Totem_Green', pbrMetallicRoughness: { baseColorFactor: [0.1, 0.8, 0.2, 1], metallicFactor: 0, roughnessFactor: 0.5 } });
+        json.extensions = { KHR_materials_variants: { variants: [{ name: 'green' }] } };
+        json.meshes[0].primitives[0].extensions = { KHR_materials_variants: { mappings: [{ material: 2, variants: [0] }] } };
+    }
     if (instanced) {
         const attributes: any = {
             TRANSLATION: w.accessor(w.view(translation, count, 12, 'ATTRIBUTES'), FLOAT, count, 'VEC3'),
@@ -320,6 +327,7 @@ export async function buildInstancingDemoGLB(options: InstancingDemoOptions = {}
     }
     json.scenes[0].nodes.push(json.nodes.length);
     json.nodes.push({ name: 'Single', mesh: 0, translation: [0, 3.6, 0], scale: [1.6, 1.6, 1.6] });
-    const blob = w.finish(json, used, used);
+    // Instancing is required to show the scene at all; variants are optional to a reader.
+    const blob = w.finish(json, variants ? [...used, 'KHR_materials_variants'] : used, used);
     return { blob, count, translation, rotation, scale, nodeTranslation, nodeRotation, primitives: 2 };
 }

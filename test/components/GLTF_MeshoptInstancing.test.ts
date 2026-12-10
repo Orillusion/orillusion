@@ -1,6 +1,6 @@
-import { test, expect, end } from '../util'
+import { test, expect, end, readRegionRGBA16F } from '../util'
 import {
-    BoundingBox, BoxGeometry, CameraUtil, DirectLight, LitMaterial, EXT_mesh_gpu_instancing, EXT_meshopt_compression, InstanceDrawComponent, MeshRenderer, Object3D, Scene3D, Vector3, View3D,
+    BoundingBox, BoxGeometry, CameraUtil, DirectLight, LitMaterial, EXT_mesh_gpu_instancing, EXT_meshopt_compression, InstanceDrawComponent, MaterialVariants, MeshRenderer, MotionBlurPost, Object3D, PassType, PostProcessingComponent, RTResourceMap, Scene3D, Time, Vector3, View3D,
 } from '@orillusion/core';
 import { MeshoptEncoder } from '@orillusion/meshopt/meshopt_encoder.module';
 import { buildInstancingDemoGLB, buildMeshoptDemoGLB, sphereData } from '@samples/utils/MeshoptGLBBuilder';
@@ -309,6 +309,34 @@ await test('instancing + meshopt: ROTATION stored as filtered int16 quaternions'
     under(worstS, 1e-6, 'scale error');
 })
 
+await test('instancing + KHR_materials_variants: a variant switches the material of every instance', async () => {
+    const load = async (instanced: boolean) => loadBlob((await buildInstancingDemoGLB({ instanced, variants: true })).blob);
+    const shots = async (root: Object3D) => {
+        scene.addChild(root);
+        const variants = root.getComponent(MaterialVariants);
+        expect(variants.variantNames.join()).tobe('green');
+        const authored = await shot();
+        expect(variants.selectVariant('green')).tobe(true);
+        const green = await shot();
+        variants.selectVariant(null);
+        const restored = await shot();
+        scene.removeChild(root);
+        await settle(engine, 2);
+        return { authored, green, restored };
+    };
+    const flat = await shots(await load(false));
+    const instRoot = await load(true);
+    const single = rendererOf(instRoot, 'Single');
+    const inst = await shots(instRoot);
+    over(compareGrids(flat.authored, flat.green).max, 0.1, 'difference the variant makes');
+    under(compareGrids(flat.authored, inst.authored).max, 0.03, 'authored materials, instanced vs one node per instance');
+    under(compareGrids(flat.green, inst.green).max, 0.03, 'variant "green", instanced vs one node per instance');
+    under(compareGrids(flat.restored, inst.restored).max, 0.03, 'back to the authored materials, instanced vs one node per instance');
+    under(compareGrids(inst.authored, inst.restored).max, 0.01, 'authored vs restored');
+    // The instances switch between copies; the plain node keeps a material that is not drawn instanced.
+    expect(single.material.getPass(PassType.COLOR)[0].defineValue['USE_INSTANCEDRAW']).tobe(undefined);
+})
+
 engine.dispose();          // the next test brings its own engine, with shadows
 
 await test('instancing: shadows and the depth prepass use the instance transforms', async () => {
@@ -353,6 +381,65 @@ await test('instancing: shadows and the depth prepass use the instance transform
         under(compareGrids(flat, inst).mean, 0.003, 'mean render difference, with shadows');
     } finally {
         shadowEngine.dispose();
+    }
+})
+
+await test('instancing: every instance has its own motion vector', async () => {
+    const mvEngine = await createVisualEngine({ render: { objectMotionVectors: true } });
+    let driving = true;
+    try {
+        const mvScene = new Scene3D();
+        const mvView = new View3D();
+        mvView.scene = mvScene;
+        mvView.camera = CameraUtil.createCamera3DObject(mvScene, 'camera');
+        mvView.camera.perspective(50, 320 / 180, 0.1, 100);
+        mvView.camera.lookAt(new Vector3(0, 0, 11), new Vector3(0, 0, 0));
+        mvEngine.startRenderView(mvView);
+        // Something has to ask for the velocity texture.
+        mvScene.addComponent(PostProcessingComponent).addPost(MotionBlurPost).intensity = 0;
+
+        // The model slides left and right, one step per rendered frame.
+        let root: Object3D | null = null, frame = 0, lastFrame = -1;
+        const step = 0.08;
+        const drive = () => {
+            if (!driving) return;
+            if (root && Time.frame !== lastFrame) {
+                lastFrame = Time.frame;
+                root.x += (Math.floor(frame++ / 16) % 2 === 0 ? 1 : -1) * step;
+            }
+            requestAnimationFrame(drive);
+        };
+        requestAnimationFrame(drive);
+
+        /** Pixels an object wrote its velocity to, and their mean |velocity.x| in uv units; the fastest of a few frames. */
+        const measure = async (instanced: boolean) => {
+            root = await mvEngine.res.loadGltf(URL.createObjectURL((await buildInstancingDemoGLB({ instanced })).blob));
+            mvScene.addChild(root);
+            await settle(mvEngine, 12);
+            let best = { pixels: 0, speed: 0 };
+            for (let i = 0; i < 6; i++) {
+                const texture = RTResourceMap.getTexture(mvEngine.context3D, '_MotionVector').getGPUTexture();
+                const rows = await readRegionRGBA16F(mvEngine.context3D.device, texture, 0, 0, texture.width, texture.height);
+                let pixels = 0, sum = 0;
+                for (const row of rows) for (const p of row) if (p[2] > 0.5) { pixels++; sum += Math.abs(p[0]); }
+                const speed = pixels ? sum / pixels : 0;
+                if (speed > best.speed) best = { pixels, speed };
+                await settle(mvEngine, 3);
+            }
+            mvScene.removeChild(root);
+            root = null;
+            await settle(mvEngine, 2);
+            return best;
+        };
+        const flat = await measure(false);
+        const inst = await measure(true);
+        over(flat.pixels, 1000, 'pixels covered by the one-node-per-instance model');
+        over(flat.speed, 0.002, 'screen speed of the one-node-per-instance model');
+        under(Math.abs(inst.pixels - flat.pixels) / flat.pixels, 0.1, `pixels with an object velocity, instanced ${inst.pixels} vs ${flat.pixels}: relative difference`);
+        under(Math.abs(inst.speed - flat.speed) / flat.speed, 0.1, `mean screen speed, instanced ${inst.speed} vs ${flat.speed}: relative difference`);
+    } finally {
+        driving = false;
+        mvEngine.dispose();
     }
 })
 

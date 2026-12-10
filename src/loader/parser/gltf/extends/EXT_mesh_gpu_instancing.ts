@@ -1,7 +1,9 @@
 // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/EXT_mesh_gpu_instancing
 
 import { InstanceDrawComponent } from "../../../../components/renderer/InstanceDrawComponent";
+import { MaterialVariantBinding } from "../../../../components/renderer/MaterialVariants";
 import { MeshRenderer } from "../../../../components/renderer/MeshRenderer";
+import { Material } from "../../../../materials/Material";
 import { Object3D } from "../../../../core/entities/Object3D";
 import { BoundingBox } from "../../../../core/bound/BoundingBox";
 import { Quaternion } from "../../../../math/Quaternion";
@@ -68,9 +70,11 @@ export class EXT_mesh_gpu_instancing {
      * Replace the plain mesh children of `node` (its primitives) with
      * `instancing.count` instances each, grouped under an
      * `InstanceDrawComponent` holder.
+     * @param gltf the asset being converted; its KHR_materials_variants bindings of the
+     * instanced primitives are rewired to switch every instance
      * @returns the holder, or null when the node has no instanceable primitive
      */
-    public static build(node: Object3D, instancing: GLTFInstancing): Object3D | null {
+    public static build(node: Object3D, instancing: GLTFInstancing, gltf?: any): Object3D | null {
         const models: Object3D[] = [];
         for (const child of node.entityChildren as Object3D[]) {
             const mr = child.getComponent(MeshRenderer);
@@ -83,6 +87,7 @@ export class EXT_mesh_gpu_instancing {
         node.addChild(holder);
 
         const { count, translation, rotation, scale } = instancing;
+        const variantBindings: ((draw: InstanceDrawComponent) => void)[] = [];
         const quat = new Quaternion();
         const min = new Vector3(Infinity, Infinity, Infinity), max = new Vector3(-Infinity, -Infinity, -Infinity);
         for (const model of models) {
@@ -91,6 +96,24 @@ export class EXT_mesh_gpu_instancing {
             // instanced variant. The glTF material may also be on meshes that
             // are not instanced, so the instances get a copy of their own.
             source.materials = source.materials.map(m => m.clone());
+            const renderers: MeshRenderer[] = [source];
+            // A material variant of the primitive has to reach every instance, and for
+            // the same reason with copies of the variant materials. The instances are
+            // then grouped anew: the group is keyed by geometry and material.
+            for (const binding of (gltf?._variantBindings ?? []) as MaterialVariantBinding[]) {
+                if (binding.renderer !== source) continue;
+                binding.original = source.material;
+                binding.byVariant.forEach((material, variant) => binding.byVariant.set(variant, material.clone()));
+                variantBindings.push((draw) => {
+                    binding.renderer = {
+                        get material() { return source.material; },
+                        set material(material: Material) {
+                            for (const renderer of renderers) renderer.material = material;
+                            draw.reset();
+                        },
+                    };
+                });
+            }
             // farthest the geometry reaches from its origin, whatever the rotation
             const b = source.geometry.bounds;
             const reach = Math.hypot(
@@ -107,6 +130,7 @@ export class EXT_mesh_gpu_instancing {
                     mr.castGI = source.castGI;
                     mr.geometry = source.geometry;
                     mr.materials = source.materials.slice();
+                    renderers.push(mr);
                 }
                 const transform = instance.transform;
                 if (translation) {
@@ -137,7 +161,8 @@ export class EXT_mesh_gpu_instancing {
         // (conservative) bound around the instances as they were loaded
         holder.bound = new BoundingBox().setFromMinMax(min, max);
 
-        holder.addComponent(InstanceDrawComponent);
+        const draw = holder.addComponent(InstanceDrawComponent);
+        for (const rewire of variantBindings) rewire(draw);
         return holder;
     }
 }

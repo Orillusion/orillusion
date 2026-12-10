@@ -85,7 +85,7 @@ export class GLTFSubParserConverter {
         if (nodeInfo.primitives) {
             this.convertprimitives(nodeInfo, node);
             if (nodeInfo.instancing) {
-                EXT_mesh_gpu_instancing.build(node, nodeInfo.instancing);
+                EXT_mesh_gpu_instancing.build(node, nodeInfo.instancing, this.gltf);
             }
         }
 

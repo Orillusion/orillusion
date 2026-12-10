@@ -124,12 +124,6 @@ export class InstanceDrawComponent extends RenderNode {
     public renderPass2(view: View3D, passType: PassType, rendererPassState: RendererPassState, clusterLightingBuffer: ClusterLightingBuffer, encoder: GPURenderPassEncoder, useBundle: boolean = false) {
         if (!this.enable)
             return;
-        // The velocity shader looks up this frame's and the previous frame's
-        // model matrix by instance index and has no path through the group's
-        // matrix-id buffer; instances get camera motion only.
-        if (passType == PassType.VELOCITY)
-            return;
-
         const gpu = view.engine3D.context3D.gpuContext;
         this._keyRenderGroup.forEach((v) => {
             let renderNode = v[0];
