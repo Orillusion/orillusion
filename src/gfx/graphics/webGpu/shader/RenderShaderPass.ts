@@ -1235,7 +1235,9 @@ export class RenderShaderPass extends ShaderPassBase {
                 });
                 this.bindGroupLayouts[i] = layout;
             } else {
-                console.error("can't set empty group!", i);
+                // A shader may skip a group: the instanced depth prepass binds groups 0
+                // and 2 only. A pipeline layout takes a hole as it is.
+                this.bindGroupLayouts[i] = null;
             }
         }
 

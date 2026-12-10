@@ -71,8 +71,9 @@ export class PostPass extends RenderGraphPass {
         }
 
         b.read(COLOR_BUFFER);
-        // Posts (MotionBlurPost) may sample this frame's motion vectors.
-        b.read(MOTION_VECTOR);
+        // Posts (MotionBlurPost) may sample this frame's motion vectors. A custom
+        // job without MotionVectorPass has none to read.
+        if (b.graph.getPass('MotionVectorPass')) b.read(MOTION_VECTOR);
         // _FinalColor: a dynamic getter that resolves to whatever
         // texture the post chain ended with. Falls back to the color
         // buffer when no posts are enabled.
