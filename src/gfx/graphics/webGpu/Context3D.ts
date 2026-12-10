@@ -407,6 +407,18 @@ export class Context3D extends CEventDispatcher {
         void this._onResized?.();
     }
 
+    /**
+     * Render at another resolution: `ratio` physical pixels per CSS pixel of the canvas,
+     * between 0.25 and 2. The canvas keeps its size on the page; the render targets are
+     * reallocated. For an OffscreenCanvas use {@link resize}.
+     */
+    public setPixelRatio(ratio: number): void {
+        ratio = Math.min(2, Math.max(0.25, ratio));
+        this.canvasConfig = { ...(this.canvasConfig ?? {}), devicePixelRatio: ratio };
+        if (this.isDOMCanvas) void this._onResized?.();
+        else this._pixelRatio = ratio;
+    }
+
     private static _nextLabel: number = 0;
 
     /**

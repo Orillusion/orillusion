@@ -11,6 +11,7 @@
 * **core:** the engine runs in a worker on an `OffscreenCanvas` (`canvasConfig.canvas`), with input forwarded from the page (`InputSystem.forwardEvents` / `forward`) and the size set with `Context3D.resize`
 * **material:** shader slots: `material.setShaderSlots({ vertex, surface, color, ... })` puts WGSL into `LitMaterial` and `UnLitMaterial` without writing a shader; the vertex slot runs in the depth prepass, the shadow maps and the motion vectors too
 * **material:** `LitMaterial.lightMap` / `lightMapIntensity`: baked lighting on the second UV set
+* **setting:** `Quality`: device class detection and matching settings (`Quality.detect`, `Quality.settings`, `Quality.canvasConfig`); `AdaptiveResolution` keeps the frame time by changing the render resolution (`Context3D.setPixelRatio`)
 * **profiling:** `GPUProfiler` (`engine.context3D.gpuProfiler`) times every render graph pass on the GPU with timestamp queries
 * **test:** screenshot regression tests
 
