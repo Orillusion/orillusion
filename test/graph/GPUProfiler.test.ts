@@ -30,7 +30,7 @@ for (let i = 0; i < 20; i++) {
 }
 engine.startRenderView(view);
 await settle(engine, 8);
-const profiler: GPUProfiler = engine.context3D.gpuProfiler;
+const profiler: GPUProfiler = GPUProfiler.of(engine.context3D);
 const before = await captureGrid(engine, view);
 
 await test('off by default: nothing is measured', async () => {

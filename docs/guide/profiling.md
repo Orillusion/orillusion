@@ -5,7 +5,7 @@
 Times every render graph pass on the GPU with timestamp queries.
 
 ```ts
-const profiler = engine.context3D.gpuProfiler;
+const profiler = GPUProfiler.of(engine.context3D);
 profiler.enabled = true;
 // some frames later
 console.log(profiler.format());

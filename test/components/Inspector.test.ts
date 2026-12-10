@@ -110,12 +110,12 @@ await test('lists the render passes, with timings once they are switched on', as
     const passRows = () => Array.from(inspector.element.querySelectorAll<HTMLElement>('tr[data-pass]'));
     const names = passRows().map(r => r.dataset.pass);
     for (const name of ['ColorPass', 'PostPass']) if (!names.includes(name)) throw new Error(`${name} is not listed: ${names.join(' ')}`);
-    expect(engine.context3D.gpuProfiler.enabled).tobe(false);
+    expect(!!engine.context3D.gpuProfiler?.enabled).tobe(false);
     const toggle = inspector.element.querySelector<HTMLInputElement>('label > input[type=checkbox]')!;
     const profile = Array.from(inspector.element.querySelectorAll<HTMLLabelElement>('label')).find(l => l.textContent!.includes('GPU timings'))!.querySelector('input')!;
     profile.checked = true;
     profile.dispatchEvent(new Event('change'));
-    expect(engine.context3D.gpuProfiler.enabled).tobe(true);
+    expect(engine.context3D.gpuProfiler!.enabled).tobe(true);
     await settle(engine, 12);
     await new Promise(r => setTimeout(r, 150));
     const color = passRows().find(r => r.dataset.pass === 'ColorPass')!;
@@ -127,7 +127,7 @@ await test('lists the render passes, with timings once they are switched on', as
 await test('destroy removes the panel and switches the timings off', async () => {
     inspector.destroy();
     expect(document.querySelector('.ori-inspector')).tobe(null);
-    expect(engine.context3D.gpuProfiler.enabled).tobe(false);
+    expect(!!engine.context3D.gpuProfiler?.enabled).tobe(false);
 })
 
 engine.dispose();

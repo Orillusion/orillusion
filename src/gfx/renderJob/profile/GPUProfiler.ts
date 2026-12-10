@@ -22,7 +22,7 @@ export interface GPUProfileEntry {
  * Times every render graph pass on the GPU with timestamp queries.
  *
  * ```ts
- * const profiler = engine.context3D.gpuProfiler;
+ * const profiler = GPUProfiler.of(engine.context3D);
  * profiler.enabled = true;                      // costs nothing while false
  * // some frames later
  * console.table(profiler.results);
@@ -79,7 +79,12 @@ export class GPUProfiler {
     private readonly _average = new Map<string, GPUProfileEntry>();
     private _destroyed = false;
 
-    constructor(ctx: Context3D) {
+    /** The profiler of a context, made on first use. */
+    public static of(ctx: Context3D): GPUProfiler {
+        return ctx.gpuProfiler ??= new GPUProfiler(ctx);
+    }
+
+    private constructor(ctx: Context3D) {
         this._ctx = ctx;
         this.supported = !!ctx.device?.features?.has('timestamp-query');
     }

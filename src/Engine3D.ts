@@ -655,7 +655,7 @@ export class Engine3D {
         runViewMap(ComponentCollect.componentsBeforeUpdateList);
 
         let command = this.context3D.device.createCommandEncoder();
-        this.context3D.gpuProfiler.instrument(command);
+        this.context3D.gpuProfiler?.instrument(command);
         if (ComponentCollect.componentsComputeList) {
             for (const [k, v] of ComponentCollect.componentsComputeList) {
                 if (!viewSet.has(k)) continue;

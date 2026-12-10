@@ -523,7 +523,7 @@ export class RenderGraph {
         };
         const device = this._ctx.device;
         const devMode = this._ctx.engine?.setting.render.debug === true;
-        // (a graph driven by hand, as some tests do, may have a bare context)
+        // null unless the application asked for a profiler
         const profiler = this._ctx.gpuProfiler;
         if (devMode && device) device.pushErrorScope('validation');
         for (let i = 0; i < order.length; i++) {

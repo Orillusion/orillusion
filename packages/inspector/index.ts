@@ -1,4 +1,4 @@
-import { Color, Engine3D, GPUProfileEntry, Object3D, RenderNode, View3D } from '@orillusion/core';
+import { Color, Engine3D, GPUProfileEntry, GPUProfiler, Object3D, RenderNode, View3D } from '@orillusion/core';
 
 /**
  * One row of the scene tree.
@@ -94,10 +94,10 @@ export class Inspector {
         this._profile = document.createElement('input');
         this._profile.type = 'checkbox';
         this._profile.checked = !!options.profile;
-        this._profile.onchange = () => { this.engine.context3D.gpuProfiler.enabled = this._profile.checked; };
+        this._profile.onchange = () => { GPUProfiler.of(this.engine.context3D).enabled = this._profile.checked; };
         toggle.appendChild(this._profile);
         this._passes.parentElement!.insertBefore(toggle, this._passes);
-        this.engine.context3D.gpuProfiler.enabled = this._profile.checked;
+        GPUProfiler.of(this.engine.context3D).enabled = this._profile.checked;
         (options.parent ?? document.body).appendChild(this.element);
         this.refresh();
         this._timer = window.setInterval(() => this.refresh(), options.interval ?? 250);
@@ -146,7 +146,7 @@ export class Inspector {
 
     private _refreshStats(): void {
         const gpu = this.engine.context3D.gpuContext;
-        const profiler = this.engine.context3D.gpuProfiler;
+        const profiler = GPUProfiler.of(this.engine.context3D);
         const size = `${this.engine.context3D.windowWidth}×${this.engine.context3D.windowHeight}`;
         const timing = profiler.enabled && profiler.measuredFrames ? ` · gpu ${profiler.frameGpuMs.toFixed(2)} ms · cpu ${profiler.frameCpuMs.toFixed(2)} ms` : '';
         this._stats.innerHTML = `<div class="empty">${size} · ${gpu.drawCount} draws · ${gpu.renderPassCount} passes${timing}</div>`;
@@ -274,7 +274,7 @@ export class Inspector {
     }
 
     private _refreshPasses(): void {
-        const profiler = this.engine.context3D.gpuProfiler;
+        const profiler = GPUProfiler.of(this.engine.context3D);
         const job: any = this.engine.getRenderJob(this.view);
         const graphPasses: any[] = job?.graph?.passes ?? [];
         const measured = new Map<string, GPUProfileEntry>();
@@ -296,7 +296,7 @@ export class Inspector {
     /** Remove the panel and stop the timer. GPU timings are switched off. */
     public destroy(): void {
         window.clearInterval(this._timer);
-        this.engine.context3D.gpuProfiler.enabled = false;
+        GPUProfiler.of(this.engine.context3D).enabled = false;
         this.element.remove();
     }
 }
