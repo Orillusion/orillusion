@@ -231,6 +231,8 @@ export class GPUCullSystem implements GPUCullDraws {
     private readonly _seenNodes: RenderNode[] = [];
     private readonly _seenGeometries: unknown[] = [];
     private readonly _seenMaterials: unknown[] = [];
+    /** What the materials array held: its one material, or a copy of the array. Catches a write into the array. */
+    private readonly _seenMaterialItems: unknown[] = [];
     private readonly _seenFlags: number[] = [];
     private readonly _seenLayers: number[] = [];
     private readonly _seenDraws: number[] = [];
@@ -265,14 +267,25 @@ export class GPUCullSystem implements GPUCullDraws {
     private _sameNodes(lists: RenderNode[][]): boolean {
         const nodes = this._seenNodes, geometries = this._seenGeometries, materials = this._seenMaterials;
         const flags = this._seenFlags, layers = this._seenLayers, draws = this._seenDraws;
+        const items = this._seenMaterialItems;
         const restage = this._restage;
         restage.length = 0;
         let k = 0;
         for (const list of lists) {
             for (let n = 0; n < list.length; n++, k++) {
                 const node = list[n];
-                if (node !== nodes[k] || node.geometry !== geometries[k] || node.materials !== materials[k]
+                const own = node.materials;
+                if (node !== nodes[k] || node.geometry !== geometries[k] || own !== materials[k]
                     || GPUCullSystem.nodeFlags(node) !== flags[k] || node.visibleLayer !== layers[k]) return false;
+                if (own) {
+                    const seen: any = items[k];
+                    if (own.length <= 1) {
+                        if (own[0] !== seen) return false;
+                    } else {
+                        if (!Array.isArray(seen) || seen.length !== own.length) return false;
+                        for (let m = 0; m < own.length; m++) if (own[m] !== seen[m]) return false;
+                    }
+                }
                 const key = GPUCullSystem.drawKey(node);
                 if (key !== draws[k]) {
                     draws[k] = key;
@@ -336,6 +349,7 @@ export class GPUCullSystem implements GPUCullDraws {
                 seenNodes[k] = node;
                 this._seenGeometries[k] = node.geometry;
                 this._seenMaterials[k] = materials;
+                this._seenMaterialItems[k] = materials && materials.length > 1 ? materials.slice() : materials?.[0];
                 this._seenFlags[k] = GPUCullSystem.nodeFlags(node);
                 this._seenLayers[k] = node.visibleLayer;
                 this._seenDraws[k] = GPUCullSystem.drawKey(node);
@@ -356,7 +370,7 @@ export class GPUCullSystem implements GPUCullDraws {
                 count += this._writeMetadata(count, node, drawn);
             }
         }
-        seenNodes.length = this._seenGeometries.length = this._seenMaterials.length = k;
+        seenNodes.length = this._seenGeometries.length = this._seenMaterials.length = this._seenMaterialItems.length = k;
         this._seenFlags.length = this._seenLayers.length = this._seenDraws.length = k;
         this._slotCount = count;
         if (this._structureAt !== this._structure.length) {

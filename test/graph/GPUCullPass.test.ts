@@ -271,6 +271,16 @@ await test('sync looks again only at what changed', async () => {
     expect(system.fullSyncs > reparented).tobe(true);
     const image = compareGrids(onGrid, await captureGrid(on.engine, on.view));
     if (image.max > 0.01) throw new Error(`the image changed: max ${image.max.toFixed(4)}`);
+
+    // so does a write into a node's materials array, which no setter sees
+    const before = system.fullSyncs;
+    const materials = on.nodes.side.materials;
+    const material = materials[0];
+    materials[0] = on.nodes.center.materials[0];
+    await settle(on.engine, 3);
+    expect(system.fullSyncs > before).tobe(true);
+    materials[0] = material;
+    await settle(on.engine, 3);
 })
 
 on.engine.dispose();
