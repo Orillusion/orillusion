@@ -184,6 +184,7 @@ export enum TokenType {
     RETURN,
     // continue
     CONTINUE,
+    DISCARD,
     // struct
     STRUCT,
 

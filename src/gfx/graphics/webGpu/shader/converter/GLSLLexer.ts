@@ -435,6 +435,8 @@ export class GLSLLexer extends Reader {
                 return TokenType.RETURN;
             case 'continue':
                 return TokenType.CONTINUE;
+            case 'discard':
+                return TokenType.DISCARD;
             case 'struct':
                 return TokenType.STRUCT;
         }

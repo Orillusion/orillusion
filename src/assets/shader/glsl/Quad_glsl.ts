@@ -21,57 +21,28 @@ export let QuadGlsl_vs = /* wgsl */ `
 `;
 
 /**
+ * Default fragment shader of `QuadShader` / `ViewQuad`: the base map, as it is.
+ *
+ * It used to be a GLSL source written against a bind group layout the engine
+ * no longer has (and with a `discard` the converter could not parse), so a
+ * quad shader created without shader names failed on first use. The name is
+ * kept; the shader is WGSL now.
  * @internal
  */
 export let QuadGlsl_fs = /* wgsl */`
-#version 450
+    struct FragmentOutput {
+        @location(auto) o_Target: vec4<f32>
+    };
 
-layout(location = 0) in vec2 fragUV;
+    @group(1) @binding(0)
+    var baseMapSampler: sampler;
+    @group(1) @binding(1)
+    var baseMap: texture_2d<f32>;
 
-layout(location = 0) out vec4 o_Target;
-
-layout(set = 0, binding = 0) uniform ConstUniform {
-    mat4 projMat;
-    mat4 viewMat;
-    mat4 shadowMatrix;
-    mat4 cameraWorldMatrix;
-    mat4 projMatInv;
-    float frame;
-    float time;
-    float delta;
-    float shadowBias;
-    float skyExposure;
-    float renderPassState;
-    float quadScale;
-
-};
-
-layout(set = 2, binding = 0) uniform sampler baseMapSampler;
-layout(set = 2, binding = 1) uniform texture2D baseMap;
-layout(set = 3, binding = 0) uniform MaterialDataUniform {
-    vec4 color;
-};
-
-void main() {
-        vec2 uv = fragUV.xy;
-    uv.y = 1.0 - uv.y;
-        vec4 colorTexture = texture(sampler2D(baseMap, baseMapSampler), uv * quadScale) * color;
-    o_Target = vec4(colorTexture.rgb, colorTexture.a);
-
-    if (o_Target.r <= 0.5 && o_Target.g <= 0.5 && o_Target.b <= 0.5) {
-        discard;
+    @fragment
+    fn main(@location(auto) fragUV: vec2<f32>) -> FragmentOutput {
+        var uv = fragUV;
+        uv.y = 1.0 - uv.y;
+        return FragmentOutput(textureSample(baseMap, baseMapSampler, uv));
     }
-    // float gamma     = 2.2;
-    // float exposure  = 1.0;
-    // float pureWhite = 1.0;
-
-    // float luminance = dot(colorTexture.rgb, vec3(0.2126, 0.7152, 0.0722));
-    // float mappedLuminance = (luminance * (1.0 + luminance/(pureWhite*pureWhite))) / (1.0 + luminance);
-
-    // // Scale color by ratio of average luminances.
-    // vec3 mappedColor = (mappedLuminance / luminance) * colorTexture.rgb;
-
-    // // Gamma correction.
-    // o_Target = vec4(pow(o_Target.rgb, vec3(1.0/gamma)), 1.0);
-};
 `;

@@ -1157,6 +1157,20 @@ export class SN_Break extends StatementNode {
     constructor() {
         super();
     }
+
+    public static parse(r: GLSLLexer): SN_Break {
+        if (r.peekToken(0).Type == TokenType.BREAK && r.peekToken(1).Type == TokenType.SEMICOLON) {
+            r.skipToken(2);
+            return new SN_Break();
+        }
+
+        throw 'Error parsing break: Unexpected character';
+    }
+
+    public formatToWGSL(context: TranslatorContext, depth: number): string {
+        let prefix: string = depth <= 0 ? '' : '    '.repeat(depth);
+        return prefix + 'break';
+    }
 }
 
 /**
@@ -1167,6 +1181,20 @@ export class SN_Break extends StatementNode {
 export class SN_Discard extends StatementNode {
     constructor() {
         super();
+    }
+
+    public static parse(r: GLSLLexer): SN_Discard {
+        if (r.peekToken(0).Type == TokenType.DISCARD && r.peekToken(1).Type == TokenType.SEMICOLON) {
+            r.skipToken(2);
+            return new SN_Discard();
+        }
+
+        throw 'Error parsing discard: Unexpected character';
+    }
+
+    public formatToWGSL(context: TranslatorContext, depth: number): string {
+        let prefix: string = depth <= 0 ? '' : '    '.repeat(depth);
+        return prefix + 'discard';
     }
 }
 
@@ -1540,6 +1568,12 @@ export class SN_CodeBlock extends StatementNode {
                      * continue
                      */
                     result.addNode(SN_Continue.parse(r));
+                    continue;
+                } else if (currToken.Type == TokenType.BREAK) {
+                    result.addNode(SN_Break.parse(r));
+                    continue;
+                } else if (currToken.Type == TokenType.DISCARD) {
+                    result.addNode(SN_Discard.parse(r));
                     continue;
                 } else if (currToken.Type == TokenType.WHILE) {
                     /**
