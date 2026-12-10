@@ -124,7 +124,6 @@ export class InstanceDrawComponent extends RenderNode {
     public renderPass2(view: View3D, passType: PassType, rendererPassState: RendererPassState, clusterLightingBuffer: ClusterLightingBuffer, encoder: GPURenderPassEncoder, useBundle: boolean = false) {
         if (!this.enable)
             return;
-
         const gpu = view.engine3D.context3D.gpuContext;
         this._keyRenderGroup.forEach((v) => {
             let renderNode = v[0];

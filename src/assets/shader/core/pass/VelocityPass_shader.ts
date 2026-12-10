@@ -46,6 +46,15 @@ export let VelocityPass_shader: string = /*wgsl*/ `
 
     // Declared after the optional group(1) users so 'auto' continues their numbering;
     // every bind group index up to the last one used must exist.
+    #if USE_INSTANCEDRAW
+        // An InstanceDrawComponent group: instance i -> index of its model matrix.
+        // (Not the shared InstanceUniform include, which lives in group 2.)
+        struct InstanceUniform {
+            matrixIDs : array<i32>
+        };
+        @group(1) @binding(auto)
+        var<storage, read> instanceDrawID : InstanceUniform;
+    #endif
     @group(1) @binding(auto)
     var<storage, read> prevModels : Uniforms;
     @group(1) @binding(auto)
@@ -53,8 +62,13 @@ export let VelocityPass_shader: string = /*wgsl*/ `
 
     @vertex
     fn vert(vertex: VertexAttributes) -> VertexOutput {
-        worldMatrix = models.matrix[vertex.index];
-        prevWorldMatrix = prevModels.matrix[vertex.index];
+        #if USE_INSTANCEDRAW
+            let modelIndex = instanceDrawID.matrixIDs[vertex.index];
+        #else
+            let modelIndex = vertex.index;
+        #endif
+        worldMatrix = models.matrix[modelIndex];
+        prevWorldMatrix = prevModels.matrix[modelIndex];
 
         var vertexPosition = vertex.position;
         var vertexNormal = vertex.normal;

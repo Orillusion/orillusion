@@ -81,6 +81,9 @@ export class GLBParser extends ParserBase {
         this._gltf.resources = {};
         for (let i = 0; i < this._gltf.buffers.length; i++) {
             let buffer = this._gltf.buffers[i];
+            // only buffers backed by a binary chunk; others (external uri or
+            // an EXT_meshopt_compression fallback) have none
+            if (!chunks[i + 1]) continue;
             buffer.isParsed = true;
             buffer.dbuffer = chunks[i + 1].chunkData.buffer;
         }

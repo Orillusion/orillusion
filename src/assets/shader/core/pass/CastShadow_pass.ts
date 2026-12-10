@@ -8,6 +8,7 @@ export let shadowCastMap_vert: string = /*wgsl*/ `
 #include "WorldMatrixUniform"
 #include "GlobalUniform"
 #include "VertexAttributes"
+#include "InstanceUniform"
 
 struct VertexOutput {
     @location(auto) fragUV: vec2<f32>,
@@ -26,13 +27,20 @@ var<private> worldMatrix: mat4x4<f32>;
 
 @vertex
 fn main(vertex:VertexAttributes) -> VertexOutput {
-    worldMatrix = models.matrix[vertex.index];
+    // An InstanceDrawComponent draws instance i of a group; the group's
+    // buffer says which model matrix that is.
+    #if USE_INSTANCEDRAW
+        let modelID = u32(instanceDrawID.matrixIDs[vertex.index]);
+    #else
+        let modelID = u32(vertex.index);
+    #endif
+    worldMatrix = models.matrix[modelID];
     let shadowMatrix: mat4x4<f32> = globalUniform.projMat * globalUniform.viewMat;
     var vertexPosition = vertex.position.xyz;
     var vertexNormal = vertex.normal.xyz;
 
     if (globalUniform.useRTE != 0) {
-        UpdateWorldMatrixToRTE_PrivatePtr(u32(vertex.index), &worldMatrix);
+        UpdateWorldMatrixToRTE_PrivatePtr(modelID, &worldMatrix);
     }
 
     #if USE_MORPHTARGETS
@@ -68,6 +76,7 @@ export let castPointShadowMap_vert: string = /*wgsl*/ `
 #include "WorldMatrixUniform"
 #include "GlobalUniform"
 #include "VertexAttributes"
+#include "InstanceUniform"
 
 struct VertexOutput {
     @location(auto) fragUV: vec2<f32>,
@@ -87,12 +96,19 @@ var<private> worldMatrix: mat4x4<f32>;
 
 @vertex
 fn main(vertex:VertexAttributes) -> VertexOutput {
-    worldMatrix = models.matrix[vertex.index];
+    // An InstanceDrawComponent draws instance i of a group; the group's
+    // buffer says which model matrix that is.
+    #if USE_INSTANCEDRAW
+        let modelID = u32(instanceDrawID.matrixIDs[vertex.index]);
+    #else
+        let modelID = u32(vertex.index);
+    #endif
+    worldMatrix = models.matrix[modelID];
     let shadowMatrix: mat4x4<f32> = globalUniform.projMat * globalUniform.viewMat;
     var vertexPosition = vertex.position.xyz;
 
     if (globalUniform.useRTE != 0) {
-        UpdateWorldMatrixToRTE_PrivatePtr(u32(vertex.index), &worldMatrix);
+        UpdateWorldMatrixToRTE_PrivatePtr(modelID, &worldMatrix);
     }
 
     // Skinning OVERWRITES worldMatrix (glTF 2.0 skinning matrix already

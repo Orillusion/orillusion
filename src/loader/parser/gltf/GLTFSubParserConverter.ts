@@ -26,6 +26,7 @@ import { KHR_materials_ior } from "./extends/KHR_materials_ior";
 import { KHR_materials_transmission } from "./extends/KHR_materials_transmission";
 import { KHR_materials_unlit } from "./extends/KHR_materials_unlit";
 import { KHR_materials_volume } from "./extends/KHR_materials_volume";
+import { EXT_mesh_gpu_instancing } from "./extends/EXT_mesh_gpu_instancing";
 
 /**
  * Internal glTF sub-parser stage that converts parsed glTF nodes into
@@ -83,6 +84,9 @@ export class GLTFSubParserConverter {
 
         if (nodeInfo.primitives) {
             this.convertprimitives(nodeInfo, node);
+            if (nodeInfo.instancing) {
+                EXT_mesh_gpu_instancing.build(node, nodeInfo.instancing, this.gltf);
+            }
         }
 
         if (nodeInfo['skeleton']) {

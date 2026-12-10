@@ -6,6 +6,8 @@ import { GLTF_Info, GLTF_Node } from './GLTFInfo';
 import { getTypedArrayTypeFromGLType } from './TypeArray';
 import { KHR_draco_mesh_compression } from './extends/KHR_draco_mesh_compression';
 import { KHR_texture_basisu } from './extends/KHR_texture_basisu';
+import { EXT_meshopt_compression } from './extends/EXT_meshopt_compression';
+import { EXT_mesh_gpu_instancing } from './extends/EXT_mesh_gpu_instancing';
 import { BitmapTexture2D } from '../../../textures/BitmapTexture2D';
 import { GLTFSubParserCamera } from './GLTFSubParserCamera';
 import { GLTFSubParserMesh } from './GLTFSubParserMesh';
@@ -65,6 +67,10 @@ export class GLTFSubParser {
             return false;
         }
 
+        // compressed buffer views are decoded up front (in a worker), so that
+        // accessors can keep reading buffer views synchronously
+        await EXT_meshopt_compression.apply(this);
+
         const result = {
             nodes: await this.parseScene(sceneId),
             animations: this.parseAnimations(),
@@ -120,6 +126,7 @@ export class GLTFSubParser {
             skin: null,
             children: null,
             light: null,
+            instancing: null,
         };
 
         if (node.camera !== undefined)
@@ -635,7 +642,7 @@ export class GLTFSubParser {
         return bufferView.dbufferView;
     }
 
-    private parseBuffer(bufferId) {
+    public parseBuffer(bufferId) {
         const buffer = this.gltf.buffers[bufferId];
         if (!buffer) return this.errorMiss('buffer', bufferId);
 
@@ -643,6 +650,10 @@ export class GLTFSubParser {
 
         buffer.isParsed = true;
         buffer.dbuffer = false;
+
+        // a buffer without uri that was not supplied by the container (e.g. an
+        // EXT_meshopt_compression fallback buffer) has no data
+        if (!buffer.uri) return buffer.dbuffer;
 
         if (buffer.uri.substring(0, 5) !== 'data:') {
             const uri = buffer.uri;
@@ -672,6 +683,9 @@ export class GLTFSubParser {
         let extensions = node.extensions;
         if (extensions[`KHR_lights_punctual`] && this.gltf.extensions.KHR_lights_punctual) {
             dNode.light = this.getLight(extensions[`KHR_lights_punctual`].light);
+        }
+        if (extensions[`EXT_mesh_gpu_instancing`]) {
+            dNode.instancing = EXT_mesh_gpu_instancing.parse(this, node);
         }
     }
 }

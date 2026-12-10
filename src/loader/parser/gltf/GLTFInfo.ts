@@ -1,3 +1,4 @@
+import type { GLTFInstancing } from "./extends/EXT_mesh_gpu_instancing";
 /**
  * @internal
  * @group Loader
@@ -121,6 +122,7 @@ export class GLTF_Node {
     primitives: any;
     extensions: any;
     light: GLTF_Light;
+    instancing?: GLTFInstancing;
 }
 
 /**
