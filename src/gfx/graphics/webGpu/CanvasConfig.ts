@@ -30,7 +30,7 @@ export type CanvasConfig = {
      * tone mapping, so that colors brighter than white reach an HDR display
      * instead of being clipped. What ends up above white is decided by
      * `setting.render.tonemap`: the filmic curves compress into 0..1, while
-     * `mode: 'none'` passes the scene's linear values, scaled by `exposure`.
+     * `mode: 'None'` passes the scene's linear values, scaled by `exposure`.
      * On a display or browser without HDR the picture is the same as without
      * this flag. See {@link Context3D.hdrOutput}.
      */

@@ -66,3 +66,5 @@ It is off by default. It has been measured on one machine and tested on Chromium
 * Reflection probes (`SphereReflection`) work again.
 * An object removed from the scene and added back is drawn again.
 * Screenshot regression tests (`npm run test:visual`) and a sweep that loads every sample (`npm run test:samples`).
+
+Guides for the individual features are in [docs/guide](guide/README.md).
