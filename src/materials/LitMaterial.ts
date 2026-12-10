@@ -266,6 +266,37 @@ export class LitMaterial extends Material {
 
     /** Texture slots of the KHR material extensions, each paired with the define that turns sampling on. */
     private static readonly EXTENSION_MAPS = ['sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap', 'iridescenceThicknessMap', 'specularMap', 'specularColorMap', 'anisotropyMap'] as const;
+    private _lightMapIntensity: number = 1;
+
+    /**
+     * Baked lighting: a texture of the light arriving at the surface (linear RGB), mapped
+     * with the mesh's second UV set (`TEXCOORD_1`). It is added to the ambient diffuse
+     * light, so it shows through the material's base colour and occlusion, next to
+     * whatever realtime lights and environment the scene has. Null removes it.
+     */
+    public set lightMap(texture: Texture) {
+        if (texture) this.shader.setTexture('lightMap', texture);
+        this.shader.setDefine('LIGHTMAP_INTENSITY', this._lightMapIntensity.toFixed(4) as any);
+        this.shader.setDefine('USE_LIGHTMAP', !!texture);
+    }
+
+    public get lightMap(): Texture {
+        return (this.shader.getDefaultColorShader() as any).defineValue['USE_LIGHTMAP'] ? this.shader.getTexture('lightMap') : null;
+    }
+
+    /**
+     * Scale of {@link lightMap}. The value is compiled into the shader: set it once, it
+     * is not meant to be animated.
+     */
+    public set lightMapIntensity(value: number) {
+        this._lightMapIntensity = value;
+        if (this.lightMap) this.shader.setDefine('LIGHTMAP_INTENSITY', value.toFixed(4) as any);
+    }
+
+    public get lightMapIntensity(): number {
+        return this._lightMapIntensity;
+    }
+
     private static readonly EXTENSION_MAP_DEFINES: Record<string, string> = {
         sheenColorMap: 'USE_SHEENMAP', sheenRoughnessMap: 'USE_SHEENROUGHNESSMAP',
         iridescenceMap: 'USE_IRIDESCENCEMAP', iridescenceThicknessMap: 'USE_IRIDESCENCE_THICKNESSMAP',

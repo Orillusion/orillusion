@@ -32,6 +32,10 @@ export let BxDF_frag: string = /*wgsl*/ `
     @group(1) @binding(auto)
     var specularColorMap: texture_2d<f32>;
   #endif
+  #if USE_LIGHTMAP
+    @group(1) @binding(auto)
+    var lightMap: texture_2d<f32>;
+  #endif
 
   fn initFragData() {
       // fragData.Albedo = vec4f(gammaToLiner(ORI_ShadingInput.BaseColor.rgb),ORI_ShadingInput.BaseColor.w) ;
@@ -121,6 +125,11 @@ export let BxDF_frag: string = /*wgsl*/ `
               irradiance = getReflectionsEnv(fragData.N,ORI_VertexVarying.vWorldPos.xyz,1.0) ;
           #endif
        #endif
+      #if USE_LIGHTMAP
+          // Baked light arriving at the surface, on the second UV set. It joins the diffuse
+          // ambient term: the surface's albedo and occlusion still apply.
+          irradiance += textureSample(lightMap, baseMapSampler, ORI_VertexVarying.fragUV1.xy).rgb * f32(LIGHTMAP_INTENSITY);
+      #endif
       fragData.Irradiance = irradiance.rgb ;
 
       //***********lighting-PBR part********* 
