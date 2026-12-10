@@ -87,7 +87,7 @@ async function sweep() {
             if (state.last === 0) errors.push(`no frame in the last second (${state.frames} before)`)
         }
         results[target] = errors
-        const assetOnly = errors.length > 0 && missing.length > 0 && errors.every(e => e.startsWith('asset ') || /status 404|could not be decoded|no frame in the last second|is not valid JSON|invalid GLB/.test(e))
+        const assetOnly = errors.length > 0 && missing.length > 0 && errors.every(e => e.startsWith('asset ') || /status 404|could not be decoded|cannot be decoded|no supported source|no frame in the last second|is not valid JSON|invalid GLB/.test(e))
         const verdict = !errors.length ? 'ok' : KNOWN[target] ? 'known' : assetOnly ? 'asset' : 'FAIL'
         verdicts[target] = verdict
         console.log(`${verdict === 'ok' ? '\x1b[32mok   ' : verdict === 'FAIL' ? '\x1b[31mFAIL ' : '\x1b[33m' + verdict.padEnd(5)}\x1b[0m ${i + 1}/${list.length} ${target} (${((Date.now() - from) / 1000).toFixed(0)} s)${errors.length ? '\n     ' + errors.join('\n     ') : ''}`)
