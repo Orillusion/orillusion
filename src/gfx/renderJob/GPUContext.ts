@@ -141,6 +141,7 @@ export class GPUContextInstance {
         }
         this.LastCommandDevice = this.ctx.device;
         this.LastCommand = this.LastCommandDevice.createCommandEncoder();
+        this.ctx.gpuProfiler.instrument(this.LastCommand);
         return this.LastCommand;
     }
 

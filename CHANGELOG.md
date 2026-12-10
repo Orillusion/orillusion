@@ -7,6 +7,7 @@
 * **texture:** KTX2 textures — Basis Universal (ETC1S / UASTC) transcoded to ASTC / BC7 / ETC2, and raw Vulkan-format payloads; 2D, cube, 2D array and cube array (`KTX2Loader`, `Res.loadKTX2Texture`, glTF `KHR_texture_basisu`)
 * **gltf:** `EXT_meshopt_compression` and `EXT_mesh_gpu_instancing`; instanced groups cast correct shadows, write the depth prepass and motion vectors, and follow `KHR_materials_variants`
 * **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
+* **profiling:** `GPUProfiler` (`engine.context3D.gpuProfiler`) times every render graph pass on the GPU with timestamp queries
 * **test:** screenshot regression tests
 
 

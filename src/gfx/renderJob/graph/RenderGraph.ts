@@ -523,6 +523,7 @@ export class RenderGraph {
         };
         const device = this._ctx.device;
         const devMode = this._ctx.engine?.setting.render.debug === true;
+        const profiler = this._ctx.gpuProfiler;
         if (devMode && device) device.pushErrorScope('validation');
         for (let i = 0; i < order.length; i++) {
             const name = order[i];
@@ -532,9 +533,12 @@ export class RenderGraph {
             // RenderGraphRenderTarget.beginPass can compare against
             // the per-resource last-use map to derive storeOp='discard'.
             this._currentPassIdx = i;
+            profiler.beginPass(name);
             p.execute(ctx);
+            profiler.endPass();
         }
         this._currentPassIdx = -1;
+        profiler.endFrame();
         if (devMode && device) {
             void device.popErrorScope().then(err => {
                 if (err) {

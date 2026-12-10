@@ -1,3 +1,4 @@
+import { GPUProfiler } from '../../renderJob/profile/GPUProfiler';
 import { CEvent } from '../../../event/CEvent';
 import { CEventDispatcher } from '../../../event/CEventDispatcher';
 import { CResizeEvent } from '../../../event/CResizeEvent';
@@ -103,6 +104,12 @@ export class Context3D extends CEventDispatcher {
         return this._gpuContext;
     }
 
+    private _gpuProfiler: GPUProfiler | null = null;
+    /** Times the render graph passes on the GPU; off until its `enabled` is set. */
+    public get gpuProfiler(): GPUProfiler {
+        return this._gpuProfiler ??= new GPUProfiler(this);
+    }
+
     /** Device pixel ratio used to scale the canvas backing store (clamped to 2.0). */
     public get pixelRatio() { return this._pixelRatio; }
 
@@ -163,6 +170,8 @@ export class Context3D extends CEventDispatcher {
                 'indirect-first-instance',
                 'rg11b10ufloat-renderable',
                 ...compression,
+                // For GPUProfiler; nothing is measured until it is switched on.
+                ...(this.adapter.features.has('timestamp-query') ? ['timestamp-query' as GPUFeatureName] : []),
             ],
             requiredLimits: {
                 minUniformBufferOffsetAlignment: 256,
@@ -318,6 +327,8 @@ export class Context3D extends CEventDispatcher {
         }
         this._caches.clear();
         this._gpuContext = null;
+        this._gpuProfiler?.destroy();
+        this._gpuProfiler = null;
         // Every RenderTexture / ComputeShader / ViewQuad / PostBase / Camera3D
         // attached to this context subscribes to CResizeEvent.RESIZE with
         // `this` as the listener's thisObject. The ctx's dispatcher then keeps
