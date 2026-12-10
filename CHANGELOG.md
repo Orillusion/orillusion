@@ -3,7 +3,7 @@
 
 ### Features
 
-* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass, indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
+* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass (meshes, and the instances of `InstanceDrawComponent` groups one by one), indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
 * **texture:** KTX2 textures — Basis Universal (ETC1S / UASTC) transcoded to ASTC / BC7 / ETC2, and raw Vulkan-format payloads; 2D, cube, 2D array and cube array (`KTX2Loader`, `Res.loadKTX2Texture`, glTF `KHR_texture_basisu`)
 * **gltf:** `EXT_meshopt_compression` and `EXT_mesh_gpu_instancing`; instanced groups cast correct shadows, write the depth prepass and motion vectors, and follow `KHR_materials_variants`
 * **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
@@ -28,6 +28,7 @@
 * **material:** a lit material binds 9 sampled textures without GI (was 12), so one with all seven glTF extension maps fits the 16 a device has to offer; going over the device's limit is reported with the material's shader and its textures
 * **material:** `LitSSSShader` (prefab skin materials) and `ReflectionMaterial` compile again
 * **post:** `SSRPost` works in a scene without a sky
+* **render:** with `gpuCull`, instanced groups are drawn (they were left out of the cached bundles), and a scene without a single plain mesh no longer throws
 * **shader:** a `QuadShader` / `ViewQuad` created without shader names works; the GLSL converter handles `break` and `discard`
 * **post:** effects added before `startRenderView` no longer throw
 

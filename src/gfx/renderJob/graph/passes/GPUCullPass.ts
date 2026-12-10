@@ -84,6 +84,11 @@ export class GPUCullPass extends RenderGraphPass {
             this._system.setHiZ(pyramid ?? null, (pyramid?.textureDescriptor as GPUTextureDescriptor | undefined)?.mipLevelCount ?? 1);
         }
         this._system.execute(camera);
+        // Instanced groups are one node each: their instances are culled by the group itself.
+        for (const list of [collectInfo.opaqueList, collectInfo.transparentList]) {
+            if (!list) continue;
+            for (const node of list) (node as any).gpuCullInstances?.(ctx.view, camera);
+        }
     }
 
     public destroy(): void {

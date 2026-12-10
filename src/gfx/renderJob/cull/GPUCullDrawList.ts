@@ -314,7 +314,15 @@ export class GPUCullDrawList {
             }
             if (!node.preInit(passType)) node.nodeUpdate(view, passType, passState, cluster);
             const geometry = node.geometry;
-            if (!geometry || !materials?.length) continue;
+            if (!geometry || !materials?.length) {
+                // A node that draws other nodes' meshes (InstanceDrawComponent) has neither of
+                // its own: it is drawn directly, and prepares what it draws every frame.
+                if (!this.slotsOnly) {
+                    updaters.push(node);
+                    this._direct[this._groups - 1].push(node);
+                }
+                continue;
+            }
 
             const offset = system.getDrawOffset(node, 0, camera);
             if (offset < 0 && this.slotsOnly) continue;
@@ -378,7 +386,8 @@ export class GPUCullDrawList {
     private _build(view: View3D, passState: RendererPassState): void {
         const recorded = this._recorded;
         const gpu = view.engine3D.context3D.gpuContext;
-        const indirect = this._system.drawCmdsBuffer!.buffer;
+        // (null in a scene without a single slotted mesh: then nothing below draws from it)
+        const indirect = this._system.drawCmdsBuffer?.buffer;
         const camera = passState.camera3D;
         const ids = new Map<unknown, number>();
         const idOf = (o: unknown) => ids.get(o) ?? (ids.set(o, ids.size), ids.size - 1);

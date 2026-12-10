@@ -1,0 +1,60 @@
+/**
+ * Per-instance frustum culling of one InstanceDrawComponent group.
+ *
+ * `ids` holds the group's model matrix indices twice over: `[0, count)` is every instance, as
+ * the application grouped them, and `[count, 2 * count)` is written here with the indices of
+ * the instances whose bounding sphere touches the frustum. `args` holds one
+ * `drawIndexedIndirect` argument set per sub-mesh; their instance counts are zero when the
+ * pass starts and are counted up as instances are found, so drawing from them with
+ * `firstInstance = count` draws exactly the visible instances.
+ *
+ * The order of the visible instances changes from frame to frame.
+ *
+ * @internal
+ */
+export const InstanceCull_cs: string = /*wgsl*/ `
+    struct Settings {
+        // xyz = inward normal, w = offset
+        frustumPlanes: array<vec4<f32>, 6>,
+        // The geometry's bounding sphere in object space: xyz = centre, w = radius.
+        sphere: vec4<f32>,
+        count: u32,
+        subMeshes: u32,
+        pad0: u32,
+        pad1: u32,
+    };
+
+    struct Matrices {
+        matrix: array<mat4x4<f32>>,
+    };
+
+    @group(0) @binding(0) var<uniform> settings: Settings;
+    @group(0) @binding(1) var<storage, read> models: Matrices;
+    @group(0) @binding(2) var<storage, read_write> ids: array<i32>;
+    @group(0) @binding(3) var<storage, read_write> args: array<atomic<u32>>;
+
+    @compute @workgroup_size(64)
+    fn CsMain(@builtin(global_invocation_id) id: vec3<u32>) {
+        let i = id.x;
+        if (i >= settings.count) {
+            return;
+        }
+        let matrixID = ids[i];
+        let m = models.matrix[matrixID];
+        let center = (m * vec4<f32>(settings.sphere.xyz, 1.0)).xyz;
+        let scale = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
+        let radius = settings.sphere.w * scale;
+        for (var p = 0; p < 6; p = p + 1) {
+            let plane = settings.frustumPlanes[p];
+            if (dot(plane.xyz, center) + plane.w < -radius) {
+                return;
+            }
+        }
+        // instanceCount is the second word of an argument set
+        let slot = atomicAdd(&args[1], 1u);
+        ids[settings.count + slot] = matrixID;
+        for (var s = 1u; s < settings.subMeshes; s = s + 1u) {
+            atomicAdd(&args[s * 5u + 1u], 1u);
+        }
+    }
+`;
