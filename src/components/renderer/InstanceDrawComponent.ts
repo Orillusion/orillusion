@@ -89,7 +89,7 @@ export class InstanceDrawComponent extends RenderNode {
                 if (!matrixBuffer) {
                     // The instances, and after them a region for every camera the group can be
                     // culled for on the GPU in one frame (see gpuCullInstances).
-                    matrixBuffer = new StorageGPUBuffer(meshRenders.length * (1 + InstanceDrawComponent.CULL_CAMERAS));
+                    matrixBuffer = new StorageGPUBuffer(meshRenders.length * (1 + this._cullCameras));
                     matrixBuffer.visibility = GPUShaderStage.VERTEX;
                     this._buffers.set(key, matrixBuffer);
                 }
@@ -111,10 +111,13 @@ export class InstanceDrawComponent extends RenderNode {
     }
 
     /**
-     * Cameras a group can be culled for in one frame: the view camera and the shadow cameras
-     * (four cascades, or the spot lights that cast). Further ones draw every instance.
+     * Cameras a group can be culled for in one frame, first come first served: the view
+     * camera, the shadow cameras (cascades, spot lights, six faces per point light), the
+     * six faces of a reflection probe, scene captures. Further ones draw every instance.
+     * Each costs four bytes per instance. Read when a component is created.
      */
-    public static readonly CULL_CAMERAS = 9;
+    public static CULL_CAMERAS = 16;
+    private readonly _cullCameras: number = InstanceDrawComponent.CULL_CAMERAS;
 
     private _cullGroups: Map<string, InstanceCullGroup> = new Map();
     /** Region of each camera culled for this frame. */
@@ -126,7 +129,7 @@ export class InstanceDrawComponent extends RenderNode {
     /**
      * Cull the instances of every group against `camera` on the GPU. With
      * `setting.render.gpuCull` the passes call this before they draw: `GPUCullPass` for
-     * the view camera, `ShadowPass` for each of its shadow cameras. A pass that draws with
+     * the view camera, the shadow, probe and capture passes for each of their cameras. A pass that draws with
      * that camera later in the frame then draws the visible instances only, through
      * `drawIndexedIndirect`; passes of cameras nobody culled for draw every instance.
      *
@@ -148,7 +151,7 @@ export class InstanceDrawComponent extends RenderNode {
         let region = this._culledCameras.get(camera);
         if (region === undefined) {
             region = this._culledCameras.size;
-            if (region >= InstanceDrawComponent.CULL_CAMERAS) return;
+            if (region >= this._cullCameras) return;
         }
         const device = ctx.device;
         const pipeline = ctx.cache(InstanceCull_cs, () => device.createComputePipeline({
@@ -365,15 +368,17 @@ export class InstanceDrawComponent extends RenderNode {
 
     /** Issue one instanced draw per group, with instance count = group size. */
     public renderPass(view: View3D, passType: PassType, renderContext: RenderContext) {
+        // With GPU culling, for the camera the pass had the instances culled for.
+        const camera = renderContext.gpuCull ? renderContext.gpuCullCamera ?? view.camera : null;
         this._keyRenderGroup.forEach((v, k) => {
             let renderNode = v[0];
             renderNode.instanceCount = v.length;
-            this.renderItem(view, passType, renderNode, renderContext);
+            this.renderItem(view, passType, renderNode, renderContext, this._culledArgs(k, camera));
         })
     }
 
     /** Bind geometry/pipeline and emit the indexed (optionally instanced) draw for a render node. */
-    public renderItem(view: View3D, passType: PassType, renderNode: RenderNode, renderContext: RenderContext) {
+    public renderItem(view: View3D, passType: PassType, renderNode: RenderNode, renderContext: RenderContext, culledArgs: GPUBuffer | null = null) {
         const gpu = view.engine3D.context3D.gpuContext;
         let worldMatrix = renderNode.transform._worldMatrix;
 
@@ -404,7 +409,9 @@ export class InstanceDrawComponent extends RenderNode {
                 let lodInfos = subGeometry.lodLevels;
                 let lodInfo = lodInfos[renderNode.lodLevel];
 
-                if (renderNode.instanceCount > 0) {
+                if (culledArgs) {
+                    gpu.drawIndexedIndirect(renderContext.encoder, culledArgs, i * 20);
+                } else if (renderNode.instanceCount > 0) {
                     gpu.drawIndexed(renderContext.encoder, lodInfo.indexCount, renderNode.instanceCount, lodInfo.indexStart, 0, 0);
                 } else {
                     gpu.drawIndexed(renderContext.encoder, lodInfo.indexCount, 1, lodInfo.indexStart, 0, worldMatrix.index);

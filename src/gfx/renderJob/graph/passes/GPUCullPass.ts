@@ -4,6 +4,7 @@ import { RTResourceMap } from '../../frame/RTResourceMap';
 import { GPUCullSystem } from '../../cull/GPUCullSystem';
 import { GPUCullView } from '../../cull/GPUCullView';
 import { Camera3D } from '../../../../core/Camera3D';
+import type { RenderNode } from '../../../../components/renderer/RenderNode';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { HIZ_PYRAMID } from './HiZPass';
 
@@ -40,6 +41,8 @@ export class GPUCullPass extends RenderGraphPass {
 
     protected _system!: GPUCullSystem;
     protected _occlusion: boolean = false;
+    /** The instanced groups of this frame's lists; see {@link cullFor}. */
+    protected readonly _instanced: RenderNode[] = [];
 
     /** The view's GPU cull system when `setting.render.gpuCull` registered this pass, else null. */
     public static systemOf(view: View3D): GPUCullSystem | null {
@@ -53,11 +56,15 @@ export class GPUCullPass extends RenderGraphPass {
      * compute pass of its own.
      */
     public static cullFor(view: View3D, camera: Camera3D): GPUCullView | null {
-        const system = GPUCullPass.systemOf(view);
+        const pass = view.renderGraph?.getPass<GPUCullPass>('GPUCullPass');
+        const system = pass?.system;
         if (!system?.culledCamera) return null;
         const cull = system.viewFor(camera);
         cull.execute(camera);
-        return cull.culledCamera ? cull : null;
+        if (!cull.culledCamera) return null;
+        // Instanced groups cull their own instances; like the slots, by the side planes.
+        for (const node of pass._instanced) (node as any).gpuCullInstances(view, camera, true);
+        return cull;
     }
 
     public setup(b: RenderGraphBuilder): void {
@@ -85,9 +92,14 @@ export class GPUCullPass extends RenderGraphPass {
         }
         this._system.execute(camera);
         // Instanced groups are one node each: their instances are culled by the group itself.
+        this._instanced.length = 0;
         for (const list of [collectInfo.opaqueList, collectInfo.transparentList]) {
             if (!list) continue;
-            for (const node of list) (node as any).gpuCullInstances?.(ctx.view, camera);
+            for (const node of list) {
+                if (!(node as any).gpuCullInstances) continue;
+                (node as any).gpuCullInstances(ctx.view, camera);
+                this._instanced.push(node);
+            }
         }
     }
 
