@@ -6,6 +6,7 @@ import { FluidPass } from '../graph/passes/FluidPass';
 import { GBufferResourcePass } from '../graph/passes/GBufferResourcePass';
 import { GIPass } from '../graph/passes/GIPass';
 import { GPUCullPass } from '../graph/passes/GPUCullPass';
+import { GPUCullLatePass } from '../graph/passes/GPUCullLatePass';
 import { GUIPass } from '../graph/passes/GUIPass';
 import { HiZPass } from '../graph/passes/HiZPass';
 import { MotionVectorPass } from '../graph/passes/MotionVectorPass';
@@ -33,9 +34,9 @@ import { RendererJob } from './RendererJob';
  * Forward+ rendering job — the engine's default. Composes the
  * standard pass set on construction:
  *
- *   ClusterLighting → [PreDepth] → HiZ → MotionVector → [GPUCull]
+ *   ClusterLighting → [GPUCull] → [PreDepth] → MotionVector
  *     → Shadow → PointShadow → Reflection → [GI] → Color
- *     → SceneColorPyramid → TransmissionOpaque → [Decal] → [Fluid]
+ *     → SceneColorPyramid → HiZ → TransmissionOpaque → [Decal] → [Fluid]
  *     → SortedTransparent (+ optional WBOIT / DDP transparent path)
  *     → Post → GUI(present)
  *
@@ -67,7 +68,8 @@ export class ForwardRendererJob extends RendererJob {
         }
 
         // Hi-Z depth pyramid for SSR / GPU-cull occlusion / Volumetric
-        // Fog visibility. Always allocated; sample at runtime.
+        // Fog visibility. Always allocated; sample at runtime. It executes
+        // after the opaque scene is drawn (see HiZPass.setup).
         this.graph.add(HiZPass);
 
         // Motion Vector for TAA / motion blur / temporal denoisers.
@@ -140,6 +142,12 @@ export class ForwardRendererJob extends RendererJob {
         // in the transmission pass, while the depth texture is attached).
         if (useWater) {
             this.graph.add(SceneLinearDepthPass);
+        }
+
+        // Occlusion culling tests against the previous frame; this draws the
+        // meshes that turn out to be in view in this one (see GPUCullLatePass).
+        if (useGPUCull && setting.render.gpuCullOcclusion && !setting.render.useLogDepth) {
+            this.graph.add(GPUCullLatePass);
         }
 
         // Transmission split: opaque-with-transmission deferred to

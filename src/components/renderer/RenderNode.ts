@@ -34,6 +34,21 @@ export class RenderNode extends ComponentBase {
 
     public instanceCount: number = 0;
     public lodLevel: number = 0;
+    /**
+     * GPU frustum culling of this node when `setting.render.gpuCull` is on.
+     * Left undefined, only plain {@link MeshRenderer} nodes take part: their
+     * `object3D.bound` is known to enclose what they draw. Set true to opt a
+     * node of another renderer class in (its bound must enclose everything
+     * it renders, including skinning or vertex animation), false to keep a
+     * node on the direct draw path.
+     */
+    public gpuCull?: boolean;
+    /** @internal Draw slot assigned by the GPUCullSystem in `_gpuCullOwner` during its sync `_gpuCullSync`. */
+    public _gpuCullSlot: number = -1;
+    /** @internal */
+    public _gpuCullSync: number = -1;
+    /** @internal */
+    public _gpuCullOwner: unknown = null;
     public alwaysRender: boolean = false;
     public instanceID: string;
     public drawType: number = 0;
@@ -52,6 +67,8 @@ export class RenderNode extends ComponentBase {
     protected __renderOrder: number = 0;//cameraDepth + _renderOrder
     protected _renderOrder: number = 0;
     protected _passInit: Map<PassType, boolean> = new Map<PassType, boolean>();
+    /** @internal Bumped whenever a node asks for its passes to be prepared again (see {@link preInit}). */
+    public static passInitVersion: number = 0;
     public isRenderOrderChange?: boolean;
     public needSortOnCameraZ?: boolean;
     protected _octreeBinder: { octree: Octree, entity: OctreeEntity };
@@ -106,6 +123,7 @@ export class RenderNode extends ComponentBase {
         this.geometry = from._geometry;
         this.materials = from._materials.slice();
         this.drawType = from.drawType;
+        this.gpuCull = from.gpuCull;
         this.alwaysRender = from.alwaysRender;
         this.needSortOnCameraZ = from.needSortOnCameraZ;
         this.isRenderOrderChange = from.isRenderOrderChange;
@@ -522,7 +540,13 @@ export class RenderNode extends ComponentBase {
                     } else {
                         ProfilerUtil.viewCount_indices(view, PassType[passType], lodInfo.indexCount);
                         ProfilerUtil.viewCount_tri(view, PassType[passType], lodInfo.indexCount / 3);
-                        gpu.drawIndexed(renderContext.encoder, lodInfo.indexCount, 1, lodInfo.indexStart, 0, worldMatrix.index);
+                        // Same GPU-culled indirect draw as renderPass2.
+                        const gpuCull = renderContext.gpuCull;
+                        const offset = gpuCull ? gpuCull.getDrawOffset(this, i, view.camera) : -1;
+                        if (offset >= 0)
+                            gpu.drawIndexedIndirect(renderContext.encoder, gpuCull.drawCmdsBuffer.buffer, offset);
+                        else
+                            gpu.drawIndexed(renderContext.encoder, lodInfo.indexCount, 1, lodInfo.indexStart, 0, worldMatrix.index);
                     }
                     ProfilerUtil.viewCount_draw(view, PassType[passType],);
                 }
@@ -583,7 +607,15 @@ export class RenderNode extends ComponentBase {
                         if (this.instanceCount > 0) {
                             gpu.drawIndexed(encoder, lodInfo.indexCount, this.instanceCount, lodInfo.indexStart, 0, 0);
                         } else {
-                            gpu.drawIndexed(encoder, lodInfo.indexCount, 1, lodInfo.indexStart, 0, worldMatrix.index);
+                            // GPU-driven path: the cull compute pass already wrote this draw's
+                            // arguments, with instanceCount = 0 when the mesh is outside the frustum.
+                            const gpuCull = rendererPassState.gpuCull;
+                            const offset = gpuCull ? gpuCull.getDrawOffset(this, i, rendererPassState.camera3D) : -1;
+                            if (offset >= 0) {
+                                gpu.drawIndexedIndirect(encoder, gpuCull.drawCmdsBuffer.buffer, offset);
+                            } else {
+                                gpu.drawIndexed(encoder, lodInfo.indexCount, 1, lodInfo.indexStart, 0, worldMatrix.index);
+                            }
                         }
                     }
                 }
@@ -624,6 +656,7 @@ export class RenderNode extends ComponentBase {
     }
 
     private noticeShaderChange() {
+        RenderNode.passInitVersion++;
         if (this.enable) {
             this.onEnable();
             this._passInit.forEach((v, k) => {

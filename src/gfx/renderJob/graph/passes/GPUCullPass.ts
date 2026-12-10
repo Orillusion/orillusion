@@ -1,29 +1,35 @@
-import { Scene3D } from '../../../../core/Scene3D';
+import { View3D } from '../../../../core/View3D';
 import { EntityCollect } from '../../collect/EntityCollect';
+import { RTResourceMap } from '../../frame/RTResourceMap';
 import { GPUCullSystem } from '../../cull/GPUCullSystem';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
+import { HIZ_PYRAMID } from './HiZPass';
 
 export const VISIBILITY_BUFFER = '_VisibilityBuffer';
 export const DRAW_CMDS_BUFFER = '_DrawCmds';
 export const DRAW_COUNT_BUFFER = '_DrawCount';
 
 /**
- * GPU-driven mesh culling feature. Wraps {@link GPUCullSystem}.
+ * GPU-driven mesh culling. Wraps {@link GPUCullSystem}.
  * Registered when `engine.setting.render.gpuCull === true`.
  *
  * Each frame:
- *   1. Sync the per-mesh metadata SSBO from the scene's RenderNode list
- *      (additions, removals, transform updates).
- *   2. Dispatch the frustum-cull compute pass (currently MVP — Hi-Z
- *      occlusion is a follow-up; flip `useHiZ` in the shader settings
- *      uniform when wired).
- *   3. Output buffers (`_VisibilityBuffer`, `_DrawCmds`, `_DrawCount`)
- *      are exposed via the graph pool for downstream renderer use.
+ *   1. Rebuild the draw-slot table from the view's opaque and transparent
+ *      render lists and upload each slot's world AABB and draw arguments.
+ *   2. Dispatch the cull compute pass for the view camera: frustum, and
+ *      with `setting.render.gpuCullOcclusion` also Hi-Z occlusion against
+ *      the previous frame's depth pyramid.
+ *   3. The passes that draw with the view camera (pre-depth, color, sorted
+ *      transparent, OIT, depth peeling) then draw every slot with
+ *      `drawIndexedIndirect` against `_DrawCmds`; culled slots carry
+ *      `instanceCount = 0`. The opaque ones replay those draws from cached
+ *      bundles ({@link GPUCullDrawList}).
+ *   4. {@link ShadowPass} culls the same slots for each shadow camera
+ *      ({@link GPUCullSystem.viewFor}), and {@link GPUCullLatePass} draws
+ *      what the occlusion test, a frame behind, rejected wrongly.
  *
- * **Renderer integration is OPT-IN** — `ColorPass` continues to
- * iterate the CPU `transparentList` / `opaqueList` by default. Wiring
- * `drawIndexedIndirect` against `_DrawCmds` is the next step (see
- * GPUContext.drawIndexedIndirect already in place).
+ * The output buffers (`_VisibilityBuffer`, `_DrawCmds`, `_DrawCount`) are
+ * also published through the graph pool for other passes and for debugging.
  *
  * @group Graph
  */
@@ -31,35 +37,41 @@ export class GPUCullPass extends RenderGraphPass {
     public readonly name = 'GPUCullPass';
 
     protected _system!: GPUCullSystem;
-    /** Track which Scene3D's RenderNode set we last synced from to know
-     *  when the scene swap requires a full repopulate. */
-    protected _lastSyncedScene: Scene3D | null = null;
+    protected _occlusion: boolean = false;
+
+    /** The view's GPU cull system when `setting.render.gpuCull` registered this pass, else null. */
+    public static systemOf(view: View3D): GPUCullSystem | null {
+        return view.renderGraph?.getPass<GPUCullPass>('GPUCullPass')?.system ?? null;
+    }
 
     public setup(b: RenderGraphBuilder): void {
         this._system = new GPUCullSystem(b.context3D);
+        const render = b.view.engine3D.setting.render;
+        // The pyramid stores rasterizer depth; logarithmic depth is written
+        // per fragment on another curve, so the two can not be compared.
+        this._occlusion = !!render.gpuCullOcclusion && !render.useLogDepth;
+        this._system.occlusion = this._occlusion;
+        // No graph read of the pyramid: HiZPass runs later in the frame, and
+        // what this pass wants is the pyramid it left behind the frame before.
         b.write(VISIBILITY_BUFFER, () => this._system.visibilityBuffer);
         b.write(DRAW_CMDS_BUFFER, () => this._system.drawCmdsBuffer);
         b.write(DRAW_COUNT_BUFFER, () => this._system.drawCountBuffer);
     }
 
     public execute(ctx: RenderGraphPassContext): void {
-        const scene = ctx.view.scene;
-        // Sync mesh set. EntityCollect gives us the same opaque + transparent
-        // lists the renderer iterates; both feed into the cull buffer so a
-        // single dispatch handles the whole frame's geometry.
-        const collectInfo = EntityCollect.instance.getRenderNodes(scene, ctx.view.camera);
-        if (this._lastSyncedScene !== scene) {
-            this._lastSyncedScene = scene;
-            // Naive full re-register on scene change — could optimize
-            // by diffing against the previous frame's set.
+        const camera = ctx.view.camera;
+        // The same lists the color passes iterate, so every node they draw has a slot.
+        const collectInfo = EntityCollect.instance.getRenderNodes(ctx.view.scene, camera);
+        this._system.sync(collectInfo.opaqueList ?? [], collectInfo.transparentList ?? []);
+        if (this._occlusion) {
+            const pyramid = RTResourceMap.getTexture(ctx.view.engine3D.context3D, HIZ_PYRAMID);
+            this._system.setHiZ(pyramid ?? null, (pyramid?.textureDescriptor as GPUTextureDescriptor | undefined)?.mipLevelCount ?? 1);
         }
-        const ops = collectInfo.opaqueList ?? [];
-        const trs = collectInfo.transparentList ?? [];
-        for (const node of ops) this._system.registerNode(node);
-        for (const node of trs) this._system.registerNode(node);
+        this._system.execute(camera);
+    }
 
-        // Dispatch.
-        this._system.execute(ctx.view);
+    public destroy(): void {
+        this._system?.destroy();
     }
 
     public get system(): GPUCullSystem { return this._system; }

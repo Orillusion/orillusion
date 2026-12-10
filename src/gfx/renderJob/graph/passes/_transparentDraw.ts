@@ -7,13 +7,21 @@
 
 import { RenderNode } from '../../../../components/renderer/RenderNode';
 import { View3D } from '../../../../core/View3D';
+import { Material } from '../../../../materials/Material';
 import { GlobalBindGroup } from '../../../graphics/webGpu/core/bindGroups/GlobalBindGroup';
 import { EntityCollect } from '../../collect/EntityCollect';
 import { ClusterLightingBuffer } from '../../passRenderer/cluster/ClusterLightingBuffer';
 import { RenderContext } from '../../passRenderer/RenderContext';
 import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
+import { GPUCullPass } from './GPUCullPass';
 import { buildTrBundles, preInitPassPipelines } from './_helpers';
+
+/** True for a material that refracts (`transmissionFactor > 0`); the transmission partition tests a node's first material. */
+export function hasTransmission(material: Material): boolean {
+    const factor = (material as any)?.transmissionFactor;
+    return typeof factor === 'number' && factor > 0;
+}
 
 /**
  * Encoder-driven counterpart to {@link drawNodes}. Calls
@@ -273,6 +281,8 @@ export function drawSortedTransparent(
     // Graphic3D primitives, for example).
     gpu.bindCamera(encoder, camera);
     if (transparentList && transparentList.length > 0) {
+        // Transparent nodes have draw slots too (GPUCullPass syncs both lists).
+        state.renderContext.gpuCull = GPUCullPass.systemOf(view);
         drawNodes(
             view,
             state.renderContext,
@@ -281,6 +291,7 @@ export function drawSortedTransparent(
             cluster,
             { oitFilter: filter === 'all' ? null : 'sorted' },
         );
+        state.renderContext.gpuCull = null;
     }
 
     // Graphic3D overlays (debug primitives, gizmos) draw last with the

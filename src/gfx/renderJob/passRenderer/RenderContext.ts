@@ -2,6 +2,7 @@ import { Context3D } from "../../graphics/webGpu/Context3D";
 import { WebGPUDescriptorCreator } from "../../graphics/webGpu/descriptor/WebGPUDescriptorCreator";
 import { GPUContextInstance } from "../GPUContext";
 import { RTFrame } from "../frame/RTFrame";
+import type { GPUCullDraws } from "../cull/GPUCullSystem";
 import { RendererPassState } from "./state/RendererPassState";
 
 /**
@@ -20,6 +21,10 @@ export class RenderContext {
     public encoder: GPURenderPassEncoder;
     /** The per-context GPU helper this render context issues through. */
     public gpu: GPUContextInstance;
+    /** Set by a pass while it draws with the view camera and GPU culling is
+     *  on: {@link RenderNode.renderPass} then draws slotted nodes with
+     *  `drawIndexedIndirect`. Null otherwise. */
+    public gpuCull: GPUCullDraws | null = null;
     private ctx: Context3D;
     private rendererPassStates: RendererPassState[];
     private rtFrame: RTFrame;
