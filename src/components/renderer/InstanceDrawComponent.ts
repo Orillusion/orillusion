@@ -14,17 +14,22 @@ import type { Camera3D } from "../../core/Camera3D";
 import type { Context3D } from "../../gfx/graphics/webGpu/Context3D";
 import { Time } from "../../util/Time";
 
-/** What one group needs to have its instances culled on the GPU. */
-interface InstanceCullGroup {
+/** What one group needs to have its instances culled on the GPU for one camera. */
+interface InstanceCullRegion {
     /** `drawIndexedIndirect` arguments, one set per sub-mesh; counted up by the compute pass. */
     args: GPUBuffer;
-    template: Uint32Array;
-    settings: GPUBuffer;
-    settingsData: ArrayBuffer;
     bindGroup: GPUBindGroup | null;
     /** The buffers `bindGroup` was made for. */
     models: GPUBuffer | null;
     ids: GPUBuffer | null;
+}
+
+interface InstanceCullGroup {
+    /** One per camera the group is culled for in a frame; the view camera's comes first. */
+    regions: InstanceCullRegion[];
+    template: Uint32Array;
+    settings: GPUBuffer;
+    settingsData: ArrayBuffer;
     subMeshes: number;
 }
 
@@ -82,9 +87,9 @@ export class InstanceDrawComponent extends RenderNode {
                 // selected again) takes its buffer back instead of a new one.
                 let matrixBuffer = this._buffers.get(key);
                 if (!matrixBuffer) {
-                    // Twice the instances: the second half takes the indices of the visible
-                    // ones when the group is culled on the GPU (see gpuCullInstances).
-                    matrixBuffer = new StorageGPUBuffer(meshRenders.length * 2);
+                    // The instances, and after them a region for every camera the group can be
+                    // culled for on the GPU in one frame (see gpuCullInstances).
+                    matrixBuffer = new StorageGPUBuffer(meshRenders.length * (1 + InstanceDrawComponent.CULL_CAMERAS));
                     matrixBuffer.visibility = GPUShaderStage.VERTEX;
                     this._buffers.set(key, matrixBuffer);
                 }
@@ -105,29 +110,45 @@ export class InstanceDrawComponent extends RenderNode {
         })
     }
 
+    /**
+     * Cameras a group can be culled for in one frame: the view camera and the shadow cameras
+     * (four cascades, or the spot lights that cast). Further ones draw every instance.
+     */
+    public static readonly CULL_CAMERAS = 9;
+
     private _cullGroups: Map<string, InstanceCullGroup> = new Map();
-    private _culledCamera: Camera3D | null = null;
+    /** Region of each camera culled for this frame. */
+    private _culledCameras: Map<Camera3D, number> = new Map();
     private _culledFrame: number = -1;
     /** Instances the groups hold, as of the last {@link gpuCullInstances}. For tests and debugging. */
     public culledInstanceTotal: number = 0;
 
     /**
-     * Cull the instances of every group against `camera` on the GPU. Called by
-     * `GPUCullPass` (with `setting.render.gpuCull`) before the passes of the view camera
-     * draw; those passes then draw the visible instances only, through
-     * `drawIndexedIndirect`. Passes of other cameras (shadow maps, probes, captures) keep
-     * drawing every instance.
+     * Cull the instances of every group against `camera` on the GPU. With
+     * `setting.render.gpuCull` the passes call this before they draw: `GPUCullPass` for
+     * the view camera, `ShadowPass` for each of its shadow cameras. A pass that draws with
+     * that camera later in the frame then draws the visible instances only, through
+     * `drawIndexedIndirect`; passes of cameras nobody culled for draw every instance.
      *
      * An instance is tested by the bounding sphere of the group's geometry under its own
      * world matrix, so instances may move freely.
+     *
+     * @param sidePlanesOnly test the four side planes of the camera only. For shadow
+     * cameras: what stands between the light and the frustum still casts into it.
      */
-    public gpuCullInstances(view: View3D, camera: Camera3D): void {
+    public gpuCullInstances(view: View3D, camera: Camera3D, sidePlanesOnly: boolean = false): void {
         const ctx = view.engine3D.context3D;
         const setting = view.engine3D.setting;
+        if (this._culledFrame !== Time.frame) {
+            this._culledFrame = Time.frame;
+            this._culledCameras.clear();
+        }
         // Camera-relative and double precision matrices are not what the planes are in.
-        if (!this.enable || (setting as any).useRTE || (setting as any).doublePrecision || this._keyRenderGroup.size === 0) {
-            this._culledFrame = -1;
-            return;
+        if (!this.enable || (setting as any).useRTE || (setting as any).doublePrecision || this._keyRenderGroup.size === 0) return;
+        let region = this._culledCameras.get(camera);
+        if (region === undefined) {
+            region = this._culledCameras.size;
+            if (region >= InstanceDrawComponent.CULL_CAMERAS) return;
         }
         const device = ctx.device;
         const pipeline = ctx.cache(InstanceCull_cs, () => device.createComputePipeline({
@@ -136,8 +157,9 @@ export class InstanceDrawComponent extends RenderNode {
             compute: { module: device.createShaderModule({ label: 'InstanceCull', code: InstanceCull_cs }), entryPoint: 'CsMain' },
         }));
         const models = GlobalBindGroup.getModelMatrixBindGroup(ctx).matrixBufferDst.buffer;
-        const planes = camera.frustum.planes;
-        const dispatches: { group: InstanceCullGroup; count: number }[] = [];
+        const m = camera.pvMatrix.rawData;
+        const planeCount = sidePlanesOnly ? 4 : 6;
+        const dispatches: { bindGroup: GPUBindGroup; count: number }[] = [];
         let total = 0;
         this._keyRenderGroup.forEach((renderers, key) => {
             const node = renderers[0];
@@ -147,61 +169,77 @@ export class InstanceDrawComponent extends RenderNode {
             const subMeshes = Math.max(node.materials.length, subGeometries.length);
             let group = this._cullGroups.get(key);
             if (!group || group.subMeshes !== subMeshes) {
-                group?.args.destroy();
-                group?.settings.destroy();
+                if (group) this._releaseCullGroup(group);
                 group = {
-                    args: device.createBuffer({ label: 'InstanceCull args', size: subMeshes * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
+                    regions: [],
                     template: new Uint32Array(subMeshes * 5),
                     settings: device.createBuffer({ label: 'InstanceCull settings', size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
                     settingsData: new ArrayBuffer(128),
-                    bindGroup: null, models: null, ids: null, subMeshes,
+                    subMeshes,
                 };
                 this._cullGroups.set(key, group);
             }
+            const slot = group.regions[region!] ??= {
+                args: device.createBuffer({ label: 'InstanceCull args', size: subMeshes * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
+                bindGroup: null, models: null, ids: null,
+            };
+            // This camera's region of the index buffer follows the instances themselves.
+            const offset = count * (region! + 1);
             for (let i = 0; i < subMeshes; i++) {
                 const lod = subGeometries[i >= subGeometries.length ? 0 : i].lodLevels[node.lodLevel];
                 group.template[i * 5 + 0] = lod.indexCount;
                 group.template[i * 5 + 1] = 0;
                 group.template[i * 5 + 2] = lod.indexStart;
                 group.template[i * 5 + 3] = 0;
-                // the visible instances are the second half of the index buffer
-                group.template[i * 5 + 4] = count;
+                group.template[i * 5 + 4] = offset;
             }
-            device.queue.writeBuffer(group.args, 0, group.template.buffer as ArrayBuffer);
+            device.queue.writeBuffer(slot.args, 0, group.template.buffer as ArrayBuffer);
 
             const f32 = new Float32Array(group.settingsData), u32 = new Uint32Array(group.settingsData);
-            for (let p = 0; p < 6; p++) {
-                f32[p * 4] = planes[p].x; f32[p * 4 + 1] = planes[p].y; f32[p * 4 + 2] = planes[p].z; f32[p * 4 + 3] = planes[p].w;
+            if (sidePlanesOnly) {
+                // Side planes as in Frustum.update, from the camera's current matrices.
+                for (let p = 0; p < 4; p++) {
+                    const axis = p >> 1, sign = p & 1 ? 1 : -1;
+                    const x = m[3] + sign * m[axis], y = m[7] + sign * m[4 + axis], z = m[11] + sign * m[8 + axis], w = m[15] + sign * m[12 + axis];
+                    const length = Math.sqrt(x * x + y * y + z * z) || 1;
+                    f32[p * 4] = x / length; f32[p * 4 + 1] = y / length; f32[p * 4 + 2] = z / length; f32[p * 4 + 3] = w / length;
+                }
+            } else {
+                // Camera3D keeps `frustum.planes` (xyz = inward normal, w = offset) current.
+                const planes = camera.frustum.planes;
+                for (let p = 0; p < 6; p++) {
+                    f32[p * 4] = planes[p].x; f32[p * 4 + 1] = planes[p].y; f32[p * 4 + 2] = planes[p].z; f32[p * 4 + 3] = planes[p].w;
+                }
             }
             const bounds = geometry.bounds;
             f32[24] = bounds.center.x; f32[25] = bounds.center.y; f32[26] = bounds.center.z;
             f32[27] = Math.hypot(bounds.extents.x, bounds.extents.y, bounds.extents.z);
-            u32[28] = count; u32[29] = subMeshes;
+            u32[28] = count; u32[29] = subMeshes; u32[30] = offset; u32[31] = planeCount;
+            // One settings buffer serves every camera: each cull is submitted before the next is written.
             device.queue.writeBuffer(group.settings, 0, group.settingsData);
 
             const idsBuffer = this._keyBufferGroup.get(key);
             if (!idsBuffer._boundCtx) (idsBuffer as any)._boundCtx = ctx;
             const ids = idsBuffer.buffer;
-            if (!group.bindGroup || group.models !== models || group.ids !== ids) {
-                group.models = models; group.ids = ids;
-                group.bindGroup = device.createBindGroup({
+            if (!slot.bindGroup || slot.models !== models || slot.ids !== ids) {
+                slot.models = models; slot.ids = ids;
+                slot.bindGroup = device.createBindGroup({
                     layout: pipeline.getBindGroupLayout(0),
                     entries: [
                         { binding: 0, resource: { buffer: group.settings } },
                         { binding: 1, resource: { buffer: models } },
                         { binding: 2, resource: { buffer: ids } },
-                        { binding: 3, resource: { buffer: group.args } },
+                        { binding: 3, resource: { buffer: slot.args } },
                     ],
                 });
             }
-            dispatches.push({ group, count });
+            dispatches.push({ bindGroup: slot.bindGroup, count });
             total += count;
         });
         // Groups that are gone (a regrouping) give their buffers back.
         for (const [key, group] of this._cullGroups) {
             if (!this._keyRenderGroup.has(key)) {
-                group.args.destroy();
-                group.settings.destroy();
+                this._releaseCullGroup(group);
                 this._cullGroups.delete(key);
             }
         }
@@ -209,30 +247,32 @@ export class InstanceDrawComponent extends RenderNode {
         const command = gpu.beginCommandEncoder();
         const pass = command.beginComputePass({ label: 'InstanceCull' });
         pass.setPipeline(pipeline);
-        for (const { group, count } of dispatches) {
-            pass.setBindGroup(0, group.bindGroup);
+        for (const { bindGroup, count } of dispatches) {
+            pass.setBindGroup(0, bindGroup);
             pass.dispatchWorkgroups(Math.ceil(count / 64));
         }
         pass.end();
         gpu.endCommandEncoder(command);
-        this._culledCamera = camera;
-        this._culledFrame = Time.frame;
+        this._culledCameras.set(camera, region);
         this.culledInstanceTotal = total;
     }
 
+    private _releaseCullGroup(group: InstanceCullGroup): void {
+        for (const region of group.regions) region?.args.destroy();
+        group.settings.destroy();
+    }
+
     public destroy(force?: boolean): void {
-        for (const group of this._cullGroups.values()) {
-            group.args.destroy();
-            group.settings.destroy();
-        }
+        for (const group of this._cullGroups.values()) this._releaseCullGroup(group);
         this._cullGroups.clear();
         super.destroy(force);
     }
 
-    /** The indirect arguments of a group's sub-mesh when this frame's cull was made for `camera`, else null. */
+    /** The indirect arguments of a group when this frame's instances were culled for `camera`, else null. */
     private _culledArgs(key: string, camera: Camera3D | null | undefined): GPUBuffer | null {
-        if (this._culledFrame !== Time.frame || !camera || camera !== this._culledCamera) return null;
-        return this._cullGroups.get(key)?.args ?? null;
+        if (this._culledFrame !== Time.frame || !camera) return null;
+        const region = this._culledCameras.get(camera);
+        return region === undefined ? null : this._cullGroups.get(key)?.regions[region]?.args ?? null;
     }
 
     /** Clear the current grouping and rebuild it from the child renderers. */

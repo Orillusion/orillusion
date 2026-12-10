@@ -12,7 +12,7 @@ interface Run {
     engine: Engine3D; view: View3D; group: InstanceDrawComponent; boxes: Object3D[]; errors: string[];
     shot(): Promise<Baseline>;
     /** Instance count the GPU wrote for the group's first sub-mesh, and the total. */
-    counts(): Promise<{ visible: number; total: number }>;
+    counts(region?: number): Promise<{ visible: number; total: number }>;
     indirect: { value: number };
 }
 
@@ -66,8 +66,8 @@ async function build(gpuCull: boolean, withFloor = true): Promise<Run> {
     return {
         engine, view, group, boxes, errors, indirect,
         shot: async () => { await settle(engine, 6); return captureGrid(engine, view, 32, 18); },
-        counts: async () => {
-            const cull = Array.from(((group as any)._cullGroups as Map<string, any>).values())[0];
+        counts: async (region = 0) => {
+            const cull = Array.from(((group as any)._cullGroups as Map<string, any>).values())[0].regions[region];
             const device = engine.context3D.device;
             const read = device.createBuffer({ size: 20, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
             const encoder = device.createCommandEncoder();
@@ -76,7 +76,8 @@ async function build(gpuCull: boolean, withFloor = true): Promise<Run> {
             await read.mapAsync(GPUMapMode.READ);
             const words = new Uint32Array(read.getMappedRange().slice(0));
             read.destroy();
-            return { visible: words[1], total: words[4] };
+            // firstInstance is where the camera's region starts: a multiple of the group's size
+            return { visible: words[1], total: words[4] / (region + 1) };
         },
     };
 }
@@ -106,6 +107,20 @@ await test('the picture is the one drawn without culling, shadows included', asy
     if (range < 0.3) throw new Error(`flat picture (range ${range.toFixed(3)})`);
     const d = compareGrids(offShot, await on.shot());
     if (d.max > 0.02) throw new Error(`differs: max ${d.max.toFixed(4)} at ${d.worstCell}`);
+})
+
+await test('shadow cameras cull the instances for themselves', async () => {
+    const cameras: Map<any, number> = (on.group as any)._culledCameras;
+    if (cameras.size < 2) throw new Error(`culled for ${cameras.size} camera(s) only`);
+    if (cameras.size > InstanceDrawComponent.CULL_CAMERAS) throw new Error(`${cameras.size} cameras`);
+    let smallest = Infinity, largest = 0;
+    for (let region = 1; region < cameras.size; region++) {
+        const { visible, total } = await on.counts(region);
+        expect(total).tobe(COLS * ROWS);
+        smallest = Math.min(smallest, visible); largest = Math.max(largest, visible);
+    }
+    // The nearest cascade covers little of the field, and no cascade is empty of casters.
+    if (!(smallest > 0 && smallest < COLS * ROWS * 0.5)) throw new Error(`a shadow camera draws ${smallest} of ${COLS * ROWS} instances (largest ${largest})`);
 })
 
 await test('the visible set follows the camera', async () => {

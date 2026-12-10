@@ -263,6 +263,10 @@ export class ShadowPass extends RenderGraphPass {
         if (system?.culledCamera) {
             cull = system.viewFor(shadowCamera);
             cull.execute(shadowCamera);
+            // Instanced groups cull their own instances for this camera.
+            for (const list of [layered.opaque, layered.transparent]) {
+                for (const node of list) (node as any).gpuCullInstances?.(view, shadowCamera, true);
+            }
         }
         state.camera3D = shadowCamera;
         state.gpuCull = cull;
