@@ -151,6 +151,28 @@ export let Quad_premultiply_frag_wgsl: string = /*wgsl*/ `
         return FragmentOutput(color);
     }
 `
+/** The sRGB transfer function, continued above white, in the shader. */
+const encodeExtendedSRGB = /*wgsl*/ `
+    fn encodeExtendedSRGB(linear: vec3<f32>) -> vec3<f32> {
+        let c = max(linear, vec3<f32>(0.0));
+        let low = c * 12.92;
+        let high = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
+        return select(high, low, c <= vec3<f32>(0.0031308));
+    }
+`;
+const encodedOutput = (shader: string) => encodeExtendedSRGB + shader.replace('return FragmentOutput(color);', 'return FragmentOutput(vec4<f32>(encodeExtendedSRGB(color.rgb), color.a));');
+
+/**
+ * {@link Quad_opaque_frag_wgsl} for a floating-point canvas (CanvasConfig.hdr), which has no
+ * sRGB view to encode on write.
+ * @internal
+ */
+export let Quad_opaque_hdr_frag_wgsl: string = encodedOutput(Quad_opaque_frag_wgsl);
+/**
+ * {@link Quad_premultiply_frag_wgsl} for a floating-point canvas (CanvasConfig.hdr).
+ * @internal
+ */
+export let Quad_premultiply_hdr_frag_wgsl: string = encodedOutput(Quad_premultiply_frag_wgsl);
 /**
  * @internal
  */

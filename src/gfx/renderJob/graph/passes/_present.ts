@@ -27,7 +27,11 @@ import { RTFrame } from '../../frame/RTFrame';
  *    background never bleeds through scenes that leave alpha 0 in
  *    the color buffer (no sky + only blended geometry). */
 export function createPresentQuad(ctx: Context3D): ViewQuad {
-    const frag = ctx.canvasConfig?.alpha ? `Quad_premultiply_frag_wgsl` : `Quad_opaque_frag_wgsl`;
+    // An 8-bit swapchain is written through its sRGB view, which encodes in hardware. A float
+    // canvas (CanvasConfig.hdr) has no such view: the `_hdr` variants encode in the shader,
+    // with the curve continued above white.
+    const hdr = ctx.presentationFormat === 'rgba16float' ? '_hdr' : '';
+    const frag = ctx.canvasConfig?.alpha ? `Quad_premultiply${hdr}_frag_wgsl` : `Quad_opaque${hdr}_frag_wgsl`;
     return new ViewQuad(ctx, `Quad_vert_wgsl`, frag, new RTFrame([], []), 0, false);
 }
 

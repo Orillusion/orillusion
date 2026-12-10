@@ -104,6 +104,12 @@ export class Context3D extends CEventDispatcher {
         return this._gpuContext;
     }
 
+    /**
+     * True when the canvas was configured for HDR ({@link CanvasConfig.hdr}) and the
+     * browser took the extended tone mapping: values above 1 then reach the display.
+     */
+    public hdrOutput: boolean = false;
+
     private _gpuProfiler: GPUProfiler | null = null;
     /** Times the render graph passes on the GPU; off until its `enabled` is set. */
     public get gpuProfiler(): GPUProfiler {
@@ -207,6 +213,10 @@ export class Context3D extends CEventDispatcher {
             this.presentationFormat = preferred;
             this._swapchainConfigureFormat = preferred;
         }
+        if (canvasConfig?.hdr) {
+            // A float canvas has no sRGB view; the present blit encodes instead.
+            this.presentationFormat = this._swapchainConfigureFormat = 'rgba16float';
+        }
         // if (import.meta.env.DEV) console.log(`[Context3D] presentationFormat = ${this.presentationFormat} (preferred=${preferred})`);
         // Catch *every* validation / out-of-memory error from the device so
         // silent D3D12 failures (e.g. shadow pipeline creation, depth texture
@@ -265,8 +275,11 @@ export class Context3D extends CEventDispatcher {
                 : undefined,
             usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
             alphaMode: 'premultiplied',
-            colorSpace: `srgb`
-        });
+            colorSpace: `srgb`,
+            ...(canvasConfig?.hdr ? { toneMapping: { mode: 'extended' } } : {}),
+        } as GPUCanvasConfiguration);
+        // A browser that does not know `toneMapping` ignores it and clips at white.
+        this.hdrOutput = !!canvasConfig?.hdr && (this.context as any).getConfiguration?.()?.toneMapping?.mode === 'extended';
 
         this._resizeEvent = new CResizeEvent(CResizeEvent.RESIZE, { width: this.windowWidth, height: this.windowHeight });
         this._resizeObserver = new ResizeObserver(async () => {
