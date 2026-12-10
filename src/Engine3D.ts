@@ -373,7 +373,7 @@ export class Engine3D {
     private static async _initSharedSubsystems(seedSetting: EngineSetting) {
         if (this._sharedInit) return;
         console.log('Engine Version', version);
-        if (!window.isSecureContext) {
+        if (!globalThis.isSecureContext) {
             console.warn('WebGPU is only supported in secure contexts (HTTPS or localhost)');
         }
         await WasmMatrix.init(Matrix4.allocCount, seedSetting.doublePrecision);

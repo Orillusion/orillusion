@@ -5,9 +5,11 @@
  */
 export type CanvasConfig = {
     /**
-     * reference of canvas
+     * reference of canvas. An OffscreenCanvas makes the engine independent of the page, so
+     * it can run in a worker: transfer the canvas with `transferControlToOffscreen()`, send
+     * input with `InputSystem.forwardEvents` and size changes to `Context3D.resize`.
      */
-    canvas?: HTMLCanvasElement;
+    canvas?: HTMLCanvasElement | OffscreenCanvas;
     /**
      * wheter use transparent background
      * To set a transparent background, the SkyRenderer{@link SkyRenderer} component should be disabled

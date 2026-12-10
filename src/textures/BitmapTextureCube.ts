@@ -154,7 +154,7 @@ export class BitmapTextureCube extends TextureCube {
     public set images(value: HTMLCanvasElement[] | ImageBitmap[] | OffscreenCanvas[]) {
         this._images = value;
 
-        if (this._images[0] instanceof HTMLImageElement) {
+        if ((typeof HTMLImageElement !== 'undefined' && this._images[0] instanceof HTMLImageElement)) {
             let bitmaps: ImageBitmap[] = [];
             let remain: number = 6;
             let that = this;
@@ -174,7 +174,7 @@ export class BitmapTextureCube extends TextureCube {
             }
         } else {
             //@bug not generate OffscreenCanvas
-            if (this._images instanceof HTMLCanvasElement || this._images instanceof ImageBitmap) {
+            if ((typeof HTMLCanvasElement !== 'undefined' && this._images instanceof HTMLCanvasElement) || (typeof OffscreenCanvas !== 'undefined' && this._images instanceof OffscreenCanvas) || this._images instanceof ImageBitmap) {
                 this.generateImages(this._images);
             }
         }
@@ -195,17 +195,7 @@ export class BitmapTextureCube extends TextureCube {
         let that = this;
 
         async function loadImage(index: number, url: string) {
-            const img = document.createElement('img');
-            // Iframe srcdoc has document.baseURI = "about:srcdoc" AND
-            // window.location.href is "about:srcdoc/" — both reject
-            // `new URL(rel, base)`. The iframe's window.location.origin
-            // however inherits the parent's origin (vite dev server)
-            // and the assets live under that origin's public root, so
-            // resolving against `${origin}/` lands on the correct file.
-            img.src = /^https?:|^data:|^blob:|^\//.test(url) ? url : new URL(url, (window.parent || window).location.origin + '/').href;
-            img.setAttribute('crossOrigin', '');
-            await img.decode();
-            bitmaps[index] = await createImageBitmap(img);
+            bitmaps[index] = await decodeImage(url);
             remain--;
             if (remain == 0) {
                 that.generateImages(bitmaps);
@@ -229,18 +219,10 @@ export class BitmapTextureCube extends TextureCube {
         this.format = this._ldrFormat;
         if (ctx) this._ensureBound(ctx);
 
-        const img = document.createElement('img');
-        // Same iframe-srcdoc fix as load() above — resolve relative
-        // URLs against window.location.origin (which inherits the
-        // parent's origin in srcdoc) so the asset lands on the dev
-        // server's public root.
-        img.src = /^https?:|^data:|^blob:|^\//.test(url) ? url : new URL(url, (window.parent || window).location.origin + '/').href;
-        img.setAttribute('crossOrigin', '');
-        await img.decode();
         let srcTexture = new BitmapTexture2D(false, this._boundCtx, this.colorSpace);
         srcTexture.name = StringUtil.getURLName(url);
         srcTexture.format = this._ldrFormat;
-        srcTexture.source = await createImageBitmap(img);
+        srcTexture.source = await decodeImage(url);
 
         let cubeSize = Math.round(Math.log2(srcTexture.width / 4));
         cubeSize = Math.pow(2, cubeSize);
@@ -257,4 +239,24 @@ export class BitmapTextureCube extends TextureCube {
         this.generateImages(textureList);
         return true;
     }
+}
+
+/** Fetch and decode an image. Uses an `<img>` on a page, and `fetch` where there is no document (a worker). */
+async function decodeImage(url: string): Promise<ImageBitmap> {
+    if (typeof document === 'undefined') {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`BitmapTextureCube: ${url} answered ${response.status}`);
+        return createImageBitmap(await response.blob());
+    }
+    const img = document.createElement('img');
+    // Iframe srcdoc has document.baseURI = "about:srcdoc" AND
+    // window.location.href is "about:srcdoc/" — both reject
+    // `new URL(rel, base)`. The iframe's window.location.origin
+    // however inherits the parent's origin (vite dev server)
+    // and the assets live under that origin's public root, so
+    // resolving against `${origin}/` lands on the correct file.
+    img.src = /^https?:|^data:|^blob:|^\//.test(url) ? url : new URL(url, (window.parent || window).location.origin + '/').href;
+    img.setAttribute('crossOrigin', '');
+    await img.decode();
+    return createImageBitmap(img);
 }

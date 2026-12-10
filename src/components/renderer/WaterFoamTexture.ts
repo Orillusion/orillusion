@@ -24,11 +24,12 @@ export function waterFoamTexture(ctx: Context3D): BitmapTexture2D {
     return texture;
 }
 
-function paintFoam(): HTMLCanvasElement {
+function paintFoam(): HTMLCanvasElement | OffscreenCanvas {
     const random = mulberry32(7);
-    const canvas = document.createElement('canvas');
+    // No document in a worker.
+    const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(SIZE, SIZE);
     canvas.width = canvas.height = SIZE;
-    const g = canvas.getContext('2d')!;
+    const g = canvas.getContext('2d')! as CanvasRenderingContext2D;
     g.fillStyle = 'black';
     g.fillRect(0, 0, SIZE, SIZE);
 

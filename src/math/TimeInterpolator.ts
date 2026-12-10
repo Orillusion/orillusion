@@ -463,17 +463,17 @@ export class Interpolator {
      * @internal
      */
     public start() {
-        window['AccelerateInterpolator'] = AccelerateInterpolator;
-        window['DecelerateInterpolator'] = DecelerateInterpolator;
-        window['AccelerateDecelerateInterpolator'] = AccelerateDecelerateInterpolator;
-        window['LinearInterpolator'] = LinearInterpolator;
-        window['BounceInterpolator'] = BounceInterpolator;
-        window['AnticipateInterpolator'] = AnticipateInterpolator;
-        window['AnticipateOvershootInterpolator'] = AnticipateOvershootInterpolator;
-        window['CycleInterpolator'] = CycleInterpolator;
-        window['OvershootInterpolator'] = OvershootInterpolator;
-        window['JumperInterpolator'] = JumperInterpolator;
-        this._interpolator = new window[InterpolatorEnum[this.interpolatorEnum]]();
+        globalThis['AccelerateInterpolator'] = AccelerateInterpolator;
+        globalThis['DecelerateInterpolator'] = DecelerateInterpolator;
+        globalThis['AccelerateDecelerateInterpolator'] = AccelerateDecelerateInterpolator;
+        globalThis['LinearInterpolator'] = LinearInterpolator;
+        globalThis['BounceInterpolator'] = BounceInterpolator;
+        globalThis['AnticipateInterpolator'] = AnticipateInterpolator;
+        globalThis['AnticipateOvershootInterpolator'] = AnticipateOvershootInterpolator;
+        globalThis['CycleInterpolator'] = CycleInterpolator;
+        globalThis['OvershootInterpolator'] = OvershootInterpolator;
+        globalThis['JumperInterpolator'] = JumperInterpolator;
+        this._interpolator = new globalThis[InterpolatorEnum[this.interpolatorEnum]]();
 
         this.targetProperty = {};
         for (let p in this.property) {

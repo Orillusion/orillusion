@@ -88,16 +88,16 @@ export class BitmapTexture2D extends Texture {
             this.format = this._ldrFormat;
         }
 
-        if (this._source instanceof HTMLImageElement) {
+        if ((typeof HTMLImageElement !== 'undefined' && this._source instanceof HTMLImageElement)) {
             this._source.decode().then(async () => {
-                if (this._source instanceof HTMLImageElement) {
+                if ((typeof HTMLImageElement !== 'undefined' && this._source instanceof HTMLImageElement)) {
                     const imageBitmap = await createImageBitmap(this._source, { imageOrientation: this.flipY ? "flipY" : "from-image", premultiplyAlpha: 'none' });
                     this.generate(imageBitmap);
                 }
             });
         } else {
             //@bug not generate OffscreenCanvas
-            if (this._source instanceof HTMLCanvasElement || this._source instanceof ImageBitmap) {
+            if ((typeof HTMLCanvasElement !== 'undefined' && this._source instanceof HTMLCanvasElement) || (typeof OffscreenCanvas !== 'undefined' && this._source instanceof OffscreenCanvas) || this._source instanceof ImageBitmap) {
                 this.generate(this._source);
             }
         }

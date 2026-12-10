@@ -24,8 +24,15 @@ export class Context3D extends CEventDispatcher {
     public aspect: number;
     /** Drawable surface size in physical pixels as `[width, height]`. */
     public presentationSize: number[] = [0, 0];
-    /** The HTML canvas element this context renders into. */
+    /**
+     * The canvas this context renders into. In a worker it is the OffscreenCanvas given in
+     * {@link CanvasConfig.canvas}, which has neither style nor client size; see {@link resize}.
+     */
     public canvas: HTMLCanvasElement;
+    /** True when {@link canvas} is an element of the page (and not an OffscreenCanvas). */
+    public get isDOMCanvas(): boolean {
+        return typeof HTMLCanvasElement !== 'undefined' && this.canvas instanceof HTMLCanvasElement;
+    }
     /** The WebGPU canvas context obtained from `canvas.getContext('webgpu')`. */
     public context: GPUCanvasContext;
     /** Canvas backing-store width in physical pixels (clientWidth * pixelRatio). */
@@ -239,11 +246,14 @@ export class Context3D extends CEventDispatcher {
 
         this.canvasConfig = canvasConfig;
         if (canvasConfig && canvasConfig.canvas) {
-            this.canvas = canvasConfig.canvas;
+            this.canvas = canvasConfig.canvas as HTMLCanvasElement;
             if (this.canvas === null) throw new Error('no Canvas');
-            if (!this.canvas.style.width) this.canvas.style.width = this.canvas.width + 'px';
-            if (!this.canvas.style.height) this.canvas.style.height = this.canvas.height + 'px';
+            if (this.isDOMCanvas) {
+                if (!this.canvas.style.width) this.canvas.style.width = this.canvas.width + 'px';
+                if (!this.canvas.style.height) this.canvas.style.height = this.canvas.height + 'px';
+            }
         } else {
+            if (typeof document === 'undefined') throw new Error('Context3D: without a document (in a worker) pass an OffscreenCanvas as canvasConfig.canvas');
             this.canvas = document.createElement('canvas');
             this.canvas.style.position = `absolute`;
             this.canvas.style.top = '0px';
@@ -255,16 +265,20 @@ export class Context3D extends CEventDispatcher {
             this._ownsCanvas = true;
         }
 
-        if (canvasConfig && canvasConfig.backgroundImage) {
-            this.canvas.style.background = `url(${canvasConfig.backgroundImage})`;
-            this.canvas.style['background-size'] = 'cover';
-            this.canvas.style['background-position'] = 'center';
-        } else {
-            this.canvas.style.background = 'transparent';
+        if (this.isDOMCanvas) {
+            if (canvasConfig && canvasConfig.backgroundImage) {
+                this.canvas.style.background = `url(${canvasConfig.backgroundImage})`;
+                this.canvas.style['background-size'] = 'cover';
+                this.canvas.style['background-position'] = 'center';
+            } else {
+                this.canvas.style.background = 'transparent';
+            }
         }
 
-        this.canvas.style['touch-action'] = 'none';
-        this.canvas.style['object-fit'] = 'cover';
+        if (this.isDOMCanvas) {
+            this.canvas.style['touch-action'] = 'none';
+            this.canvas.style['object-fit'] = 'cover';
+        }
 
         this.context = this.canvas.getContext('webgpu');
         this.context.configure({
@@ -282,7 +296,7 @@ export class Context3D extends CEventDispatcher {
         this.hdrOutput = !!canvasConfig?.hdr && (this.context as any).getConfiguration?.()?.toneMapping?.mode === 'extended';
 
         this._resizeEvent = new CResizeEvent(CResizeEvent.RESIZE, { width: this.windowWidth, height: this.windowHeight });
-        this._resizeObserver = new ResizeObserver(async () => {
+        this._onResized = async () => {
             this.updateSize();
             // Don't destroy the old GPU textures inline — `updateSize`
             // synchronously fires the RESIZE event, which makes every
@@ -306,9 +320,10 @@ export class Context3D extends CEventDispatcher {
                 // resolve; the destroy below is a no-op in that case.
             }
             Texture.destroyTexture(this);
-        });
+        };
+        if (this.isDOMCanvas) this._resizeObserver = new ResizeObserver(this._onResized);
 
-        this._resizeObserver.observe(this.canvas);
+        if (this.isDOMCanvas) this._resizeObserver.observe(this.canvas);
         this.updateSize();
         return true;
     }
@@ -358,10 +373,12 @@ export class Context3D extends CEventDispatcher {
      * `windowHeight`, `presentationSize`, `aspect` and dispatches a RESIZE event.
      */
     public updateSize() {
-        this._pixelRatio = this.canvasConfig?.devicePixelRatio || window.devicePixelRatio || 1;
+        this._pixelRatio = this.canvasConfig?.devicePixelRatio || (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
         this._pixelRatio = Math.min(this._pixelRatio, 2.0);
-        let w = Math.floor(this.canvas.clientWidth * this._pixelRatio);
-        let h = Math.floor(this.canvas.clientHeight * this._pixelRatio);
+        // An OffscreenCanvas has no client size: its backing store is what `resize` set.
+        const dom = this.isDOMCanvas;
+        let w = dom ? Math.floor(this.canvas.clientWidth * this._pixelRatio) : this.canvas.width;
+        let h = dom ? Math.floor(this.canvas.clientHeight * this._pixelRatio) : this.canvas.height;
         if (w != this.windowWidth || h != this.windowHeight) {
             this.canvas.width = this.windowWidth = w;
             this.canvas.height = this.windowHeight = h;
@@ -372,6 +389,22 @@ export class Context3D extends CEventDispatcher {
             this._resizeEvent.data.height = this.windowHeight;
             this.dispatchEvent(this._resizeEvent);
         }
+    }
+
+    private _onResized: (() => Promise<void>) | null = null;
+
+    /**
+     * Set the size of an OffscreenCanvas, in physical pixels. A canvas of the page is
+     * followed by itself; one that was transferred to a worker is not, so the page sends
+     * its size (client size times `devicePixelRatio`) and the worker calls this.
+     */
+    public resize(width: number, height: number): void {
+        if (this.isDOMCanvas) return;
+        width = Math.max(1, Math.floor(width)); height = Math.max(1, Math.floor(height));
+        if (width === this.windowWidth && height === this.windowHeight) return;
+        this.canvas.width = width;
+        this.canvas.height = height;
+        void this._onResized?.();
     }
 
     private static _nextLabel: number = 0;

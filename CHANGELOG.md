@@ -8,6 +8,7 @@
 * **gltf:** `EXT_meshopt_compression` and `EXT_mesh_gpu_instancing`; instanced groups cast correct shadows, write the depth prepass and motion vectors, and follow `KHR_materials_variants`
 * **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
 * **render:** HDR output: `canvasConfig.hdr` presents through an `rgba16float` canvas with extended tone mapping, so colors above white reach an HDR display
+* **core:** the engine runs in a worker on an `OffscreenCanvas` (`canvasConfig.canvas`), with input forwarded from the page (`InputSystem.forwardEvents` / `forward`) and the size set with `Context3D.resize`
 * **profiling:** `GPUProfiler` (`engine.context3D.gpuProfiler`) times every render graph pass on the GPU with timestamp queries
 * **test:** screenshot regression tests
 

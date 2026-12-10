@@ -665,7 +665,7 @@ export class GLTFSubParser {
             else console.error(`load gltf resource "${uri}" at buffers[${bufferId}] failed`);
         } else {
             const base64Idx = buffer.uri.indexOf(this._BASE64_MARKER) + this._BASE64_MARKER.length;
-            const blob = window.atob(buffer.uri.substring(base64Idx));
+            const blob = atob(buffer.uri.substring(base64Idx));
             const bytes = new Uint8Array(blob.length);
             for (let i = 0; i < blob.length; i++) bytes[i] = blob.charCodeAt(i);
             buffer.dbuffer = bytes.buffer;

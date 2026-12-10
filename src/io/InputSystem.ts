@@ -92,59 +92,66 @@ export class InputSystem extends CEventDispatcher {
      * init the input system
      * @param canvas the reference of canvas
      */
-    public initCanvas(canvas: HTMLCanvasElement) {
-        this.canvas = canvas;
+    public initCanvas(canvas: HTMLCanvasElement | OffscreenCanvas) {
+        this.canvas = canvas as HTMLCanvasElement;
+        // An OffscreenCanvas (rendering in a worker) has no events of its own: the page
+        // sends them over, see `forward` and `InputSystem.forwardEvents`.
+        const dom = typeof HTMLCanvasElement !== 'undefined' && canvas instanceof HTMLCanvasElement ? canvas : null;
         // temp vars to check click
         let _t = 0, _x = 0, _y = 0, _button = 0
-        canvas.onpointerdown = (ev: PointerEvent) => {
-            _t = performance.now();
-            _x = ev.clientX;
-            _y = ev.clientY;
-            _button = ev.button;
+        const handlers = this._handlers = {
+            pointerdown: (ev: PointerEvent) => {
+                _t = performance.now();
+                _x = ev.clientX;
+                _y = ev.clientY;
+                _button = ev.button;
 
-            this.mouseStart(ev);
-            canvas.setPointerCapture(ev.pointerId)
-        }
-        canvas.onpointerup = (ev: PointerEvent) => {
-            this.mouseEnd(ev);
-            if(ev.button === _button && performance.now() - _t < 300 && Math.abs(_x - ev.clientX) < 20 && Math.abs(_y - ev.clientY) < 20){
-                ev.button === 0 ? this.mouseClick(ev) : this.rightClick(ev);
-            }
-            canvas.releasePointerCapture(ev.pointerId)
-        }
-        canvas.onpointerenter = (ev: PointerEvent) => {
-            this.mouseOver(ev);
-        }
-        canvas.onpointermove = (ev: PointerEvent) => {
-            this.mouseMove(ev);
-        }
-        canvas.onpointercancel = (ev: PointerEvent) => {
-            canvas.releasePointerCapture(ev.pointerId)
-            this.mouseEnd(ev);
-        }
-        // canvas.onpointerleave = (ev: PointerEvent) => {
-        //     this.mouseEnd(ev);
-        // }
-        // canvas.onpointerout = (ev: PointerEvent) => {
-        //     this.mouseEnd(ev);
-        // }
-
-        this._wheelHandler = (e: WheelEvent) => this.mouseWheel(e);
-        this._keyDownHandler = (e: KeyboardEvent) => this.keyDown(e);
-        this._keyUpHandler = (e: KeyboardEvent) => this.keyUp(e);
-        canvas.addEventListener(`wheel`, this._wheelHandler, { passive: false });
-        window.addEventListener('keydown', this._keyDownHandler, true);
-        window.addEventListener('keyup', this._keyUpHandler, true);
-
-        canvas.oncontextmenu = function () {
-            return false;
+                this.mouseStart(ev);
+                dom?.setPointerCapture(ev.pointerId)
+            },
+            pointerup: (ev: PointerEvent) => {
+                this.mouseEnd(ev);
+                if(ev.button === _button && performance.now() - _t < 300 && Math.abs(_x - ev.clientX) < 20 && Math.abs(_y - ev.clientY) < 20){
+                    ev.button === 0 ? this.mouseClick(ev) : this.rightClick(ev);
+                }
+                dom?.releasePointerCapture(ev.pointerId)
+            },
+            pointerenter: (ev: PointerEvent) => {
+                this.mouseOver(ev);
+            },
+            pointermove: (ev: PointerEvent) => {
+                this.mouseMove(ev);
+            },
+            pointercancel: (ev: PointerEvent) => {
+                dom?.releasePointerCapture(ev.pointerId)
+                this.mouseEnd(ev);
+            },
+            wheel: (e: WheelEvent) => this.mouseWheel(e),
+            keydown: (e: KeyboardEvent) => this.keyDown(e),
+            keyup: (e: KeyboardEvent) => this.keyUp(e),
         };
 
-        //window.addEventListener("resize", (e: UIEvent) => this.onWindowsResize(e), true);
-        let rect: DOMRect = this.canvas.getBoundingClientRect();
+        this._wheelHandler = handlers.wheel;
+        this._keyDownHandler = handlers.keydown;
+        this._keyUpHandler = handlers.keyup;
+        if (dom) {
+            dom.onpointerdown = handlers.pointerdown;
+            dom.onpointerup = handlers.pointerup;
+            dom.onpointerenter = handlers.pointerenter;
+            dom.onpointermove = handlers.pointermove;
+            dom.onpointercancel = handlers.pointercancel;
+            dom.addEventListener(`wheel`, this._wheelHandler, { passive: false });
+            window.addEventListener('keydown', this._keyDownHandler, true);
+            window.addEventListener('keyup', this._keyUpHandler, true);
 
-        this.canvasX = rect.left; // parseInt( this.canvas.style.left.split("px")[0] );
-        this.canvasY = rect.top; //rect parseInt(this.canvas.style.top.split("px")[0]);
+            dom.oncontextmenu = function () {
+                return false;
+            };
+
+            let rect: DOMRect = dom.getBoundingClientRect();
+            this.canvasX = rect.left;
+            this.canvasY = rect.top;
+        }
 
         this._keyStatus = {};
         this._mouseStatus = {};
@@ -152,6 +159,58 @@ export class InputSystem extends CEventDispatcher {
         this._keyEvent3d = new KeyEvent();
         this._pointerEvent3D = new PointerEvent3D();
         this._windowsEvent3d = new CEvent();
+    }
+
+    private _handlers: { [type: string]: (event: any) => void } = {};
+
+    /** The event types {@link forward} takes. */
+    public static readonly FORWARDED = ['pointerdown', 'pointerup', 'pointerenter', 'pointermove', 'pointercancel', 'wheel', 'keydown', 'keyup'];
+
+    /**
+     * Feed an input event that was captured elsewhere, as the fields of the DOM event.
+     * This is how an engine that renders to an OffscreenCanvas in a worker gets its input:
+     * the page listens and posts the events, the worker passes them here.
+     * @param type one of {@link InputSystem.FORWARDED}
+     * @param event `clientX` / `clientY` relative to the canvas, plus what the DOM event of that type carries
+     */
+    public forward(type: string, event: { [field: string]: any }): void {
+        this._handlers[type]?.({ ...event, preventDefault() { }, stopPropagation() { } });
+    }
+
+    /**
+     * On the page: listen to `canvas` (and to the keyboard) and hand every event to `post`
+     * as `{ type, event }`, ready for {@link forward} on the other side.
+     * @returns a function that removes the listeners
+     */
+    public static forwardEvents(canvas: HTMLCanvasElement, post: (message: { type: string; event: { [field: string]: any } }) => void): () => void {
+        const pointer = (e: PointerEvent | WheelEvent) => {
+            const rect = canvas.getBoundingClientRect();
+            const event: { [field: string]: any } = {
+                clientX: e.clientX - rect.left, clientY: e.clientY - rect.top, movementX: e.movementX, movementY: e.movementY,
+                button: e.button, buttons: e.buttons, pointerId: (e as PointerEvent).pointerId, pointerType: (e as PointerEvent).pointerType,
+                altKey: e.altKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey,
+            };
+            if (e.type === 'wheel') {
+                const w = e as WheelEvent;
+                event.deltaX = w.deltaX; event.deltaY = w.deltaY; event.deltaZ = w.deltaZ; event.deltaMode = w.deltaMode;
+                event.wheelDelta = (w as any).wheelDelta;
+                e.preventDefault();
+            } else if (e.type === 'pointerdown') canvas.setPointerCapture((e as PointerEvent).pointerId);
+            else if (e.type === 'pointerup' || e.type === 'pointercancel') canvas.releasePointerCapture((e as PointerEvent).pointerId);
+            post({ type: e.type, event });
+        };
+        const key = (e: KeyboardEvent) => post({ type: e.type, event: { keyCode: e.keyCode, key: e.key, code: e.code, altKey: e.altKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey } });
+        const pointerTypes = ['pointerdown', 'pointerup', 'pointerenter', 'pointermove', 'pointercancel'];
+        for (const type of pointerTypes) canvas.addEventListener(type, pointer as EventListener);
+        canvas.addEventListener('wheel', pointer as EventListener, { passive: false });
+        window.addEventListener('keydown', key, true);
+        window.addEventListener('keyup', key, true);
+        return () => {
+            for (const type of pointerTypes) canvas.removeEventListener(type, pointer as EventListener);
+            canvas.removeEventListener('wheel', pointer as EventListener);
+            window.removeEventListener('keydown', key, true);
+            window.removeEventListener('keyup', key, true);
+        };
     }
 
     /**
@@ -162,19 +221,21 @@ export class InputSystem extends CEventDispatcher {
      * the engine's scene graph.
      */
     public dispose() {
+        const dom = typeof HTMLCanvasElement !== 'undefined' && this.canvas instanceof HTMLCanvasElement;
         if (this._keyDownHandler) {
-            window.removeEventListener('keydown', this._keyDownHandler, true);
+            if (dom) window.removeEventListener('keydown', this._keyDownHandler, true);
             this._keyDownHandler = null;
         }
         if (this._keyUpHandler) {
-            window.removeEventListener('keyup', this._keyUpHandler, true);
+            if (dom) window.removeEventListener('keyup', this._keyUpHandler, true);
             this._keyUpHandler = null;
         }
         if (this._mouseLockHandler) {
             document.removeEventListener('mousemove', this._mouseLockHandler, false);
             this._mouseLockHandler = null;
         }
-        if (this.canvas) {
+        this._handlers = {};
+        if (dom) {
             if (this._wheelHandler) this.canvas.removeEventListener('wheel', this._wheelHandler);
             this.canvas.onpointerdown = null;
             this.canvas.onpointerup = null;
