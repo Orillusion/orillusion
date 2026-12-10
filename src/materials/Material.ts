@@ -150,7 +150,15 @@ export class Material {
         return this._defaultSubShader.blendMode;
     }
 
-    /** Set the blend mode of the default sub-shader. */
+    /**
+     * Set the blend mode of the default sub-shader.
+     *
+     * Only the blend state changes: the material keeps writing depth unless
+     * {@link depthWriteEnabled} is switched off as well. A blended surface
+     * that writes depth hides what is drawn behind it later in the frame.
+     * `LitMaterial.alphaMode = 'BLEND'` sets blending, queue and depth write
+     * together.
+     */
     public set blendMode(value: BlendMode) {
         this._defaultSubShader.blendMode = value;
     }
@@ -176,7 +184,10 @@ export class Material {
         return this._defaultSubShader.shaderState.transparent;
     }
 
-    /** Enable or disable transparency, moving the pass to the transparent queue when enabled. */
+    /**
+     * Enable or disable transparency, moving the pass to the transparent queue when enabled.
+     * Like {@link blendMode} it leaves {@link depthWriteEnabled} as it is.
+     */
     public set transparent(value: boolean) {
         this._defaultSubShader.shaderState.transparent = value;
         if (value) {
