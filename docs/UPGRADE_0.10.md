@@ -22,6 +22,12 @@ Applications that load the single-file builds (`dist/orillusion.es.js`, `dist/or
 
 `DeferredRendererJob`, `VoxelConeTracingGI`, `GPUParticleSystem` and `SkinMaterial` were skeletons without a working implementation. Use `RendererJob` with `graph.add(...)`, `@orillusion/particle`, and `LitMaterial` instead. The empty `@orillusion/post` package is gone; post effects are part of `@orillusion/core`.
 
+`ColorLitMaterial`, `GlassMaterial` and the legacy `SSGIPost` could not render and are removed: use `LitMaterial` (with `transmissionFactor` for glass) and `SSGIPost2`.
+
+### Custom shaders that include `EnvMap_frag`
+
+The environment cube map is bound once, as `envMap` / `envMapSampler`. The second binding, `prefilterMap`, always held the same texture and is gone; sample `envMap` instead.
+
 ## What is new
 
 ### KTX2 textures
