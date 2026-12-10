@@ -4,6 +4,7 @@ import { ParserBase } from '../ParserBase';
 import { ParserFormat } from '../ParserFormat';
 import { GLTF_Info } from './GLTFInfo';
 import { GLTFSubParser } from './GLTFSubParser';
+import { KHR_texture_basisu } from './extends/KHR_texture_basisu';
 
 /**
  * GLTF file Parser
@@ -178,6 +179,8 @@ export class GLTFParser extends ParserBase {
             let textureArray = []
             for (let i = 0; i < this._gltf.images.length; i++) {
                 const element = this._gltf.images[i];
+                // KTX2 images are fetched and transcoded on demand by KHR_texture_basisu.
+                if (KHR_texture_basisu.isKTX2Image(element)) continue;
                 if (element.uri) {
                     let url = StringUtil.parseUrl(this.baseUrl, element.uri)
                     if (this.loaderFunctions?.onUrl)

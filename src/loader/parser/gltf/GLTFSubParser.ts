@@ -5,6 +5,7 @@ import { StringUtil } from '../../../util/StringUtil';
 import { GLTF_Info, GLTF_Node } from './GLTFInfo';
 import { getTypedArrayTypeFromGLType } from './TypeArray';
 import { KHR_draco_mesh_compression } from './extends/KHR_draco_mesh_compression';
+import { KHR_texture_basisu } from './extends/KHR_texture_basisu';
 import { BitmapTexture2D } from '../../../textures/BitmapTexture2D';
 import { GLTFSubParserCamera } from './GLTFSubParserCamera';
 import { GLTFSubParserMesh } from './GLTFSubParserMesh';
@@ -166,6 +167,14 @@ export class GLTFSubParser {
 
     public async parseTexture(index: number, colorSpace: 'srgb' | 'linear' = 'linear') {
         let textureInfo = this.gltf.textures[index];
+        if (textureInfo && !textureInfo.dtexture && textureInfo.extensions?.['KHR_texture_basisu']) {
+            try {
+                textureInfo.dtexture = await KHR_texture_basisu.apply(this, textureInfo, colorSpace);
+            } catch (e) {
+                // `source` may name a PNG / JPEG fallback; use it when the KTX2 image can not be transcoded.
+                console.warn(`glTF texture ${index}: ${e?.message ?? e}` + (textureInfo.source != null ? ' — using the fallback image' : ''));
+            }
+        }
         if (textureInfo && !textureInfo.dtexture) {
             if (textureInfo && textureInfo.source != null) {
                 let image = this.gltf.images[textureInfo.source];

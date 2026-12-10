@@ -25,6 +25,8 @@ import { GeometryBase } from '../core/geometry/GeometryBase';
 import { LitMaterial } from '../materials/LitMaterial';
 import { Context3D } from '../gfx/graphics/webGpu/Context3D';
 import { TextureAtlas } from './TextureAtlas';
+import { KTX2Loader, KTX2Texture } from '../loader/parser/ktx2/KTX2Loader';
+import { CompressedTexture2D } from '../textures/CompressedTexture2D';
 
 /**
  * Resource management classes for textures, materials, models, and preset bodies.
@@ -280,6 +282,31 @@ export class Res {
         let texture = new BitmapTexture2D(true, this._ctx, colorSpace);
         texture.flipY = flipY;
         await texture.load(url, loaderFunctions);
+        this._texturePool.set(cacheKey, texture);
+        return texture;
+    }
+
+    /**
+     * load a KTX2 texture. A Basis Universal payload is transcoded in a Web Worker
+     * to a block-compressed GPU format the device supports (ASTC / BC7 / ETC2),
+     * or to RGBA8 when it supports none; see {@link BasisTranscoder.transcoderPath}
+     * for where the transcoder is loaded from. Other payloads are uploaded in
+     * their own format; see {@link KTX2Loader} for which.
+     * @param url texture url
+     * @param loaderFunctions callback; only `headers` and `onUrl` are used
+     * @param colorSpace `'srgb'` for color maps, `'linear'` for data maps; when
+     *               omitted the transfer function stored in the file decides
+     * @returns a `CompressedTexture2D`, or a `CompressedTextureCube` /
+     *          `CompressedTexture2DArray` / `CompressedTextureCubeArray` when the
+     *          file is a cube map / array texture / cube map array
+     */
+    public async loadKTX2Texture(url: string, loaderFunctions?: LoaderFunctions, colorSpace?: TextureColorSpace): Promise<KTX2Texture> {
+        const cacheKey = url + '#ktx2' + (colorSpace ?? '');
+        if (this._texturePool.has(cacheKey)) {
+            return this._texturePool.get(cacheKey) as KTX2Texture;
+        }
+        if (loaderFunctions?.onUrl) url = await loaderFunctions.onUrl(url);
+        const texture = await KTX2Loader.load(url, this._ctx, colorSpace, loaderFunctions?.headers);
         this._texturePool.set(cacheKey, texture);
         return texture;
     }

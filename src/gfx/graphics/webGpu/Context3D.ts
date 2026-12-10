@@ -64,6 +64,19 @@ export class Context3D extends CEventDispatcher {
      *  scheduling render frames. App code should listen for
      *  `Context3D.DEVICE_LOST` and call `Engine3D.init()` again to recover. */
     public lost: boolean = false;
+
+    /** Optional device features for block-compressed textures, requested when the adapter has them. */
+    public static readonly TEXTURE_COMPRESSION_FEATURES: GPUFeatureName[] = ['texture-compression-bc', 'texture-compression-etc2', 'texture-compression-astc'];
+
+    /** Block-compressed texture families this device can sample (see {@link CompressedTexture2D}). */
+    public get textureCompression(): { bc: boolean, etc2: boolean, astc: boolean } {
+        const f = this.device?.features;
+        return {
+            bc: !!f?.has('texture-compression-bc'),
+            etc2: !!f?.has('texture-compression-etc2'),
+            astc: !!f?.has('texture-compression-astc'),
+        };
+    }
     /** The `GPUDeviceLostInfo` captured when the device was lost, else null. */
     public lostInfo: GPUDeviceLostInfo | null = null;
 
@@ -137,6 +150,11 @@ export class Context3D extends CEventDispatcher {
         }
         const avail = Array.from((this.adapter.features as any) || []);
         // if (import.meta.env.DEV) console.log('[Context3D] adapter.features =', avail.join(', '));
+        // Block-compressed texture families are optional and differ per
+        // platform (desktop: BC, mobile: ETC2 / ASTC). Request whichever the
+        // adapter offers so KTX2 / Basis textures can stay compressed on the
+        // GPU; without any of them they are transcoded to RGBA8.
+        const compression = Context3D.TEXTURE_COMPRESSION_FEATURES.filter(f => this.adapter.features.has(f));
         this.device = await this.adapter.requestDevice({
             requiredFeatures: [
                 'bgra8unorm-storage',
@@ -144,6 +162,7 @@ export class Context3D extends CEventDispatcher {
                 'depth32float-stencil8',
                 'indirect-first-instance',
                 'rg11b10ufloat-renderable',
+                ...compression,
             ],
             requiredLimits: {
                 minUniformBufferOffsetAlignment: 256,
