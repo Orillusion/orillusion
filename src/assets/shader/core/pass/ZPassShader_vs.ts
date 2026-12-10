@@ -31,7 +31,12 @@ export let ZPassShader_vs: string = /*wgsl*/ `
     #endif
 
     #if USE_SKELETON
-        ${SkeletonAnimation_shader.groupBindingAndFunctions(1, 0)}
+        // After the morph target bindings when the mesh has both.
+        #if USE_MORPHTARGETS
+            ${SkeletonAnimation_shader.groupBindingAndFunctions(1, 3)}
+        #else
+            ${SkeletonAnimation_shader.groupBindingAndFunctions(1, 0)}
+        #endif
     #endif
 
     #if USE_SLOT_VERTEX

@@ -20,7 +20,12 @@ struct VertexOutput {
 #endif
 
 #if USE_SKELETON
-    ${SkeletonAnimation_shader.groupBindingAndFunctions(2, 1)}
+    // After the morph target bindings when the mesh has both.
+    #if USE_MORPHTARGETS
+        ${SkeletonAnimation_shader.groupBindingAndFunctions(2, 4)}
+    #else
+        ${SkeletonAnimation_shader.groupBindingAndFunctions(2, 1)}
+    #endif
 #endif
 
 var<private> worldMatrix: mat4x4<f32>;
@@ -96,7 +101,12 @@ struct VertexOutput {
 #endif
 
 #if USE_SKELETON
-    ${SkeletonAnimation_shader.groupBindingAndFunctions(2, 1)}
+    // After the morph target bindings when the mesh has both.
+    #if USE_MORPHTARGETS
+        ${SkeletonAnimation_shader.groupBindingAndFunctions(2, 4)}
+    #else
+        ${SkeletonAnimation_shader.groupBindingAndFunctions(2, 1)}
+    #endif
 #endif
 
 var<private> worldMatrix: mat4x4<f32>;

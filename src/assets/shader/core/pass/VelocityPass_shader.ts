@@ -41,7 +41,12 @@ export let VelocityPass_shader: string = /*wgsl*/ `
     #endif
 
     #if USE_SKELETON
-        ${SkeletonAnimation_shader.groupBindingAndFunctions(1, 0)}
+        // After the morph target bindings when the mesh has both.
+        #if USE_MORPHTARGETS
+            ${SkeletonAnimation_shader.groupBindingAndFunctions(1, 3)}
+        #else
+            ${SkeletonAnimation_shader.groupBindingAndFunctions(1, 0)}
+        #endif
     #endif
 
     // Declared after the optional group(1) users so 'auto' continues their numbering;

@@ -467,7 +467,8 @@ export class GLTFSubParserConverter {
                 propertyData.shapeIndex = blendShapeData.shapeIndexs[i];
                 propertyData.frameCount = 1;
                 propertyData.blendPositionList = attribArrays[GLTFType.MORPH_POSITION_PREFIX + i].data;
-                propertyData.blendNormalList = attribArrays[GLTFType.MORPH_NORMAL_PREFIX + i].data;
+                // A target may move positions only.
+                propertyData.blendNormalList = attribArrays[GLTFType.MORPH_NORMAL_PREFIX + i]?.data;
     
                 blendShapeData.blendShapePropertyDatas.push(propertyData);
                 blendShapeData.blendShapeMap.set(propertyData.shapeName, propertyData);

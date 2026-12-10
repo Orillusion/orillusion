@@ -196,6 +196,9 @@ export class Context3D extends CEventDispatcher {
                 // Samplers are NOT raised: Metal caps them at 16, so the
                 // extension maps share baseMapSampler instead.
                 maxSampledTexturesPerShaderStage: Math.min(this.adapter.limits.maxSampledTexturesPerShaderStage, 32),
+                // A lit mesh that is skinned and has morph targets binds nine
+                // storage buffers, one more than the default limit of eight.
+                maxStorageBuffersPerShaderStage: Math.min(this.adapter.limits.maxStorageBuffersPerShaderStage, 16),
             }
         });
         if (!this.device) throw new Error('Your browser does not support WebGPU!');
