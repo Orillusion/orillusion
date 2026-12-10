@@ -21,6 +21,8 @@ export class InstanceDrawComponent extends RenderNode {
     private _keyRenderGroup: Map<string, MeshRenderer[]>;
     private _keyBufferGroup: Map<string, StorageGPUBuffer>;
     private _keyIdsGroup: Map<string, number[]>;
+    /** Every matrix-id buffer made so far, by group key; see {@link reset}. */
+    private _buffers: Map<string, StorageGPUBuffer> = new Map();
 
     constructor() {
         super();
@@ -57,8 +59,14 @@ export class InstanceDrawComponent extends RenderNode {
             }
 
             if (!this._keyRenderGroup.has(key)) {
-                let matrixBuffer = new StorageGPUBuffer(meshRenders.length);
-                matrixBuffer.visibility = GPUShaderStage.VERTEX;
+                // A group that comes back after a regrouping (a material variant
+                // selected again) takes its buffer back instead of a new one.
+                let matrixBuffer = this._buffers.get(key);
+                if (!matrixBuffer) {
+                    matrixBuffer = new StorageGPUBuffer(meshRenders.length);
+                    matrixBuffer.visibility = GPUShaderStage.VERTEX;
+                    this._buffers.set(key, matrixBuffer);
+                }
                 this._keyRenderGroup.set(key, [mr]);
                 this._keyBufferGroup.set(key, matrixBuffer);
                 this._keyIdsGroup.set(key, [mr.transform.worldMatrix.index]);
@@ -215,6 +223,7 @@ export class InstanceDrawComponent extends RenderNode {
     public beforeDestroy(force?: boolean): void {
         this._keyRenderGroup.clear();
         this._keyBufferGroup.clear();
+        this._buffers.clear();
         this._keyIdsGroup.clear();
         //@ts-ignore
         this._keyRenderGroup = this._keyBufferGroup = this._keyIdsGroup = undefined;

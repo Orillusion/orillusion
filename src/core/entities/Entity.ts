@@ -271,6 +271,36 @@ export class Entity extends CEventDispatcher {
 
     protected onTransformLocalChange(e) {
         this._isBoundChange = true;
+        this._markCullDirty();
+    }
+
+    /**
+     * @internal
+     * Entities whose world bound or enabled state changed since the queue was
+     * last drained; null while nobody listens. GPU culling keeps each
+     * entity's box staged and only looks again at the ones queued here.
+     */
+    public static _cullQueue: Entity[] | null = null;
+    private _cullQueued: boolean = false;
+
+    /** @internal */
+    public _markCullDirty(): void {
+        const queue = Entity._cullQueue;
+        if (queue && !this._cullQueued) {
+            this._cullQueued = true;
+            queue.push(this);
+        }
+    }
+
+    /** @internal Hand the queued entities to `take` and empty the queue. */
+    public static _drainCullQueue(take: (entity: Entity) => void): void {
+        const queue = Entity._cullQueue;
+        if (!queue) return;
+        for (let i = 0; i < queue.length; i++) {
+            queue[i]._cullQueued = false;
+            take(queue[i]);
+        }
+        queue.length = 0;
     }
 
     public get bound(): IBound {
@@ -283,6 +313,7 @@ export class Entity extends CEventDispatcher {
         this._boundWorld = this._bound.clone();
         this._isBoundChange = true;
         this._boundVersion++;
+        this._markCullDirty();
     }
 
     private updateBound(): IBound {

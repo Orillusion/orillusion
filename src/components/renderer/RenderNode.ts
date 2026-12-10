@@ -45,6 +45,8 @@ export class RenderNode extends ComponentBase {
     public gpuCull?: boolean;
     /** @internal Draw slot assigned by the GPUCullSystem in `_gpuCullOwner` during its sync `_gpuCullSync`. */
     public _gpuCullSlot: number = -1;
+    /** @internal Whether the GPUCullSystem last staged this node as drawn (enabled, in an enabled transform, alive). */
+    public _gpuCullDrawn: boolean = false;
     /** @internal */
     public _gpuCullSync: number = -1;
     /** @internal */

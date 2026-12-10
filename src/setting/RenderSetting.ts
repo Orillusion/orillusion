@@ -34,18 +34,21 @@ export type RenderSetting = {
      *  passes that draw with the view camera (z-prepass, color, sorted
      *  transparent, OIT, depth peeling) then draw with `drawIndexedIndirect`,
      *  and the GPU skips the culled meshes (`instanceCount = 0`).
-     *  `ShadowPass` does the same for each directional shadow camera
-     *  (every cascade), culled by the sides of its own frustum.
+     *  The passes of other cameras cull the meshes once more for their own
+     *  frustum: `ShadowPass` (every cascade), the faces of point light
+     *  shadow cubes and scene captures.
      *
      *  Culled meshes cost no vertex work, and with `gpuCullBundles` the
-     *  draws of the opaque passes are not recorded per frame either. What
-     *  remains per mesh and frame is the bound check in `GPUCullSystem.sync`
-     *  (about 0.3 ms per 1000 meshes). Measured on an Apple M-series GPU,
+     *  draws of the opaque and shadow passes are not recorded per frame
+     *  either. What remains per frame is comparing the render lists with
+     *  the previous frame's (about 0.1..0.2 ms per 1000 meshes) and staging
+     *  again the meshes that moved. Measured on an Apple M-series GPU,
      *  camera in the middle of the field, about a tenth of it in view
-     *  (samples/benchmark Sample_GPUCull):
-     *    20k boxes:                     about 53 -> 17..22 ms per frame
-     *    20k spheres of 4.6k triangles: about 107 -> 23..30 ms
-     *    60k boxes:                     about 147 -> 43..74 ms
+     *  (samples/benchmark Sample_GPUCull; 16.6 ms is the display's limit):
+     *    20k boxes:                     about 47 -> 17..22 ms per frame
+     *    20k spheres of 4.6k triangles: about 107 -> 17..24 ms
+     *    60k boxes:                     about 133 -> 45..50 ms
+     *    20k boxes casting cascaded shadows: about 81 -> 21..25 ms
      *  Default false. */
     gpuCull?: boolean;
     /** With `gpuCull`: also cull meshes hidden behind the opaque scene

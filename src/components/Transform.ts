@@ -181,6 +181,7 @@ export class Transform extends ComponentBase {
 
     /** Enable state; propagates to all child transforms. */
     public set enable(value: boolean) {
+        this.object3D?._markCullDirty();
         if (this.transform._scene3d && value) {
             super.enable = true;
         } else {

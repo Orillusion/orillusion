@@ -216,6 +216,63 @@ await test('an empty (inverted) bound never culls the mesh', async () => {
     await settle(on.engine, 4);
 })
 
+await test('sync looks again only at what changed', async () => {
+    const system = cullSystem(on);
+    await settle(on.engine, 4);
+    const full = system.fullSyncs;
+    // nothing changes: the lists are compared, no node is staged again
+    await settle(on.engine, 4);
+    expect(system.fullSyncs).tobe(full);
+
+    // a transform changes: its entity reports it, and so do the entities below it
+    const parent = new Object3D();
+    on.scene.addChild(parent);
+    await settle(on.engine, 3);
+    const withParent = system.fullSyncs;                    // an empty object is in no list
+    expect(withParent).tobe(full);
+    on.scene.removeChild(on.objects.center);
+    parent.addChild(on.objects.center);
+    await settle(on.engine, 4);
+    const reparented = system.fullSyncs;
+    expect((await commandsOf(on, 'center'))[0][1]).tobe(1);
+    parent.x = 500;                                         // carries the box out of the view
+    await settle(on.engine, 4);
+    expect((await commandsOf(on, 'center'))[0][1]).tobe(0);
+    parent.x = 0;
+    await settle(on.engine, 4);
+    expect((await commandsOf(on, 'center'))[0][1]).tobe(1);
+    expect(system.fullSyncs).tobe(reparented);
+
+    // a transform is disabled above the node: not drawn, and the passes are told
+    const version = system.structureVersion;
+    parent.transform.enable = false;
+    await settle(on.engine, 4);
+    expect((await commandsOf(on, 'center'))[0][1]).tobe(0);
+    expect(system.structureVersion > version).tobe(true);
+    parent.transform.enable = true;
+    await settle(on.engine, 4);
+    expect((await commandsOf(on, 'center'))[0][1]).tobe(1);
+    expect(system.fullSyncs).tobe(reparented);
+
+    // the level of detail changes the draw arguments (this geometry has one level only)
+    on.nodes.center.lodLevel = 1;
+    await settle(on.engine, 4);
+    expect((await commandsOf(on, 'center'))[0][0]).tobe(0);
+    on.nodes.center.lodLevel = 0;
+    await settle(on.engine, 4);
+    const lod = on.nodes.center.geometry.subGeometries[0].lodLevels[0];
+    expect((await commandsOf(on, 'center'))[0][0]).tobe(lod.indexCount);
+    expect((await commandsOf(on, 'center'))[0][1]).tobe(1);
+    expect(system.fullSyncs).tobe(reparented);
+
+    // what changes the lists or a node itself runs the full pass
+    on.nodes.side.castShadow = !on.nodes.side.castShadow;
+    await settle(on.engine, 3);
+    expect(system.fullSyncs > reparented).tobe(true);
+    const image = compareGrids(onGrid, await captureGrid(on.engine, on.view));
+    if (image.max > 0.01) throw new Error(`the image changed: max ${image.max.toFixed(4)}`);
+})
+
 on.engine.dispose();
 
 await test('gpuCull off: no GPUCullPass, no indirect draws, and the same image', async () => {

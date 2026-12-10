@@ -67,6 +67,9 @@ export class ForwardRendererJob extends RendererJob {
         const setting = view.engine3D.setting;
         const gi = setting.gi.enable ? OptionalPasses.get('gi', 'GlobalIlluminationComponent') : null;
         const giEnabled = !!gi;
+        // Without the pass nothing fills the irradiance maps the lit shaders
+        // would be compiled to sample: the setting is off for this engine.
+        if (setting.gi.enable && !gi) setting.gi.enable = false;
         const oit = (setting.render as any).useOIT ? OptionalPasses.get('useOIT') : null;
         const useOIT = !!oit;
         const useGPUCull = !!(setting.render as any).gpuCull;

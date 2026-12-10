@@ -1,7 +1,33 @@
 ## Unreleased
 
 
+### Features
+
+* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass, indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows and scene captures
+* **texture:** KTX2 textures — Basis Universal (ETC1S / UASTC) transcoded to ASTC / BC7 / ETC2, and raw Vulkan-format payloads; 2D, cube, 2D array and cube array (`KTX2Loader`, `Res.loadKTX2Texture`, glTF `KHR_texture_basisu`)
+* **gltf:** `EXT_meshopt_compression` and `EXT_mesh_gpu_instancing`; instanced groups cast correct shadows, write the depth prepass and motion vectors, and follow `KHR_materials_variants`
+* **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
+* **test:** screenshot regression tests
+
+
+### Bug Fixes
+
+* **render:** an object removed from the scene is drawn again when it is added back
+* **render:** instanced lit pipelines were invalid (`instanceDrawID` and `irradianceData` shared a binding)
+* **render:** `HiZPass` builds the depth pyramid from the opaque scene's depth buffer, so see-through surfaces no longer occlude
+* **render:** a scene capture with GPU culling on no longer fails to build its first lit pipeline (`SceneCapturePass` now runs after `ReflectionPass`)
+* **shader:** a `QuadShader` / `ViewQuad` created without shader names works; the GLSL converter handles `break` and `discard`
+* **post:** effects added before `startRenderView` no longer throw
+
+
 ### BREAKING CHANGES
+
+* **build:** the package's `module` entry is `dist/es/index.js`. For applications bundled from it:
+  * shaders written in GLSL need one call of `ShaderConverter.enable()` at start-up
+  * `setting.render.useOIT` has to be set in `Engine3D.init`; to switch it on later, `await OptionalPasses.load('useOIT')` before `startRenderView`
+  * the water, fluid, decal and GI passes are only present when the application uses `WaterRenderer`, `FluidRenderer`, `DecalComponent`, `GlobalIlluminationComponent`
+
+  The single-file bundles (`dist/orillusion.es.js`, `dist/orillusion.umd.js`) behave as before.
 
 * **core:** removed four exports that were skeletons without a working implementation and had no users in `src/`, `packages/` or `samples/`:
   * `DeferredRendererJob` — its constructor only threw; extend `RendererJob` and compose passes with `graph.add(...)`

@@ -1,6 +1,7 @@
 import { GPUFrustumCull_cs, GPUFrustumCullHiZ_cs, GPUFrustumCullLate_cs } from '../../../assets/shader/compute/GPUFrustumCull_cs';
 import { ShaderLib } from '../../../assets/shader/ShaderLib';
 import { Camera3D } from '../../../core/Camera3D';
+import { Entity } from '../../../core/entities/Entity';
 import { RenderNode } from '../../../components/renderer/RenderNode';
 import { MeshRenderer } from '../../../components/renderer/MeshRenderer';
 import { Context3D, bindCtx } from '../../graphics/webGpu/Context3D';
@@ -115,8 +116,10 @@ export class GPUCullSystem implements GPUCullDraws {
     /** True when the last {@link execute} ran the occlusion test. For tests and debugging. */
     public occlusionActive: boolean = false;
 
-    /** Bumped by every {@link sync}; a node's slot is valid only for the sync that wrote it. */
+    /** Bumped by every {@link sync}: what was culled for a camera is valid for one sync. */
     private _syncId: number = 0;
+    /** Bumped by every full pass of {@link sync}; a node's slot is valid for the layout that assigned it. */
+    private _layoutId: number = 0;
     /**
      * Bumped by {@link sync} when what the lists draw changed since the sync
      * before: a node entered, left or moved in the lists, was enabled or
@@ -138,6 +141,8 @@ export class GPUCullSystem implements GPUCullDraws {
 
     constructor(ctx: Context3D) {
         this._ctx = ctx;
+        GPUCullSystem._systems.add(this);
+        Entity._cullQueue ??= [];
         Object.defineProperties(this._late, {
             drawCmdsBuffer: { get: () => this._lateCmdsBuffer },
             structureVersion: { get: () => this.structureVersion },
@@ -181,23 +186,143 @@ export class GPUCullSystem implements GPUCullDraws {
     }
 
     /**
-     * Rebuild the slot table from this frame's render lists and stage every
-     * slot's bounds and draw arguments. Slots are reassigned each frame, so
-     * nodes that left the lists simply stop having one.
+     * Bring the slot table and the staged bounds and draw arguments up to
+     * date with this frame's render lists.
+     *
+     * Most frames change little, and looking at every node costs: a node's
+     * box lives four objects away from it. So the lists are only compared
+     * with what the last full pass saw — each node's own fields, nothing
+     * behind them — and when they match, only the entities that reported a
+     * change of their bound or enabled state (`Entity._cullQueue`) and the
+     * nodes whose level of detail moved are staged again. Anything else —
+     * a node added, removed, enabled, given another geometry, material,
+     * layer or shadow setting — runs the full pass, which reassigns the slots.
      */
     public sync(...lists: RenderNode[][]): void {
         this._camera = null;
-        const syncId = ++this._syncId;
+        this._syncId++;
+        Entity._drainCullQueue(GPUCullSystem._distribute);
+        if (this._pendingOverflow || !this._sameNodes(lists)) {
+            this._syncAll(lists);
+        } else {
+            this._syncChanged();
+        }
+        this._pending.length = 0;
+        this._pendingOverflow = false;
+        if (this._buffersFor !== this._capacity) this._createBuffers();
+    }
+
+    /** Systems alive, to share out the entity change queue. */
+    private static readonly _systems = new Set<GPUCullSystem>();
+    private static _distribute(entity: Entity): void {
+        for (const system of GPUCullSystem._systems) {
+            // A system that is not syncing (a paused view) must not hoard entities.
+            if (system._pending.length > system._seenNodes.length * 4 + 4096) system._pendingOverflow = true;
+            else system._pending.push(entity);
+        }
+    }
+
+    /** Number of full passes {@link sync} ran. For tests and debugging. */
+    public fullSyncs: number = 0;
+    /** Entities that reported a change since the last sync. */
+    private readonly _pending: Entity[] = [];
+    private _pendingOverflow: boolean = true;
+    /** What the last full pass saw of every node in the lists, in list order. */
+    private readonly _seenNodes: RenderNode[] = [];
+    private readonly _seenGeometries: unknown[] = [];
+    private readonly _seenMaterials: unknown[] = [];
+    private readonly _seenFlags: number[] = [];
+    private readonly _seenLayers: number[] = [];
+    private readonly _seenDraws: number[] = [];
+    /** The nodes of each entity in the lists. */
+    private readonly _entityNodes = new Map<Entity, RenderNode | RenderNode[]>();
+    private readonly _restage: RenderNode[] = [];
+
+    /** What of a node's own fields decides whether and how it is drawn. */
+    private static nodeFlags(node: RenderNode): number {
+        return (node.enable ? 1 : 0) | (node.isDestroyed ? 2 : 0) | (node.castShadow ? 4 : 0) | (node.shadowCacheMode === 'static' ? 8 : 0)
+            | (node.instanceCount > 0 ? 16 : 0) | (node.drawType === 2 ? 32 : 0) | (node.gpuCull === undefined ? 0 : node.gpuCull ? 64 : 128)
+            | (node.constructor === MeshRenderer ? 256 : 0) | (node.object3D ? 512 : 0);
+    }
+
+    /** The draw arguments of a node, folded into one number: level of detail and index ranges. */
+    private static drawKey(node: RenderNode): number {
+        const subGeometries = node.geometry?.subGeometries;
+        let key = node.lodLevel;
+        if (subGeometries) {
+            for (let i = 0; i < subGeometries.length; i++) {
+                const lod = subGeometries[i].lodLevels?.[node.lodLevel];
+                key = (key * 31 + (lod ? lod.indexCount * 7 + lod.indexStart : -1)) | 0;
+            }
+        }
+        return key;
+    }
+
+    /**
+     * True when the lists hold the nodes of the last full pass, with the
+     * same fields. Nodes whose draw arguments changed are noted in `_restage`.
+     */
+    private _sameNodes(lists: RenderNode[][]): boolean {
+        const nodes = this._seenNodes, geometries = this._seenGeometries, materials = this._seenMaterials;
+        const flags = this._seenFlags, layers = this._seenLayers, draws = this._seenDraws;
+        const restage = this._restage;
+        restage.length = 0;
+        let k = 0;
+        for (const list of lists) {
+            for (let n = 0; n < list.length; n++, k++) {
+                const node = list[n];
+                if (node !== nodes[k] || node.geometry !== geometries[k] || node.materials !== materials[k]
+                    || GPUCullSystem.nodeFlags(node) !== flags[k] || node.visibleLayer !== layers[k]) return false;
+                const key = GPUCullSystem.drawKey(node);
+                if (key !== draws[k]) {
+                    draws[k] = key;
+                    restage.push(node);
+                }
+            }
+        }
+        return k === nodes.length;
+    }
+
+    /** Stage again what changed while the lists stayed the same. */
+    private _syncChanged(): void {
+        for (const node of this._restage) this._stageAgain(node);
+        const pending = this._pending;
+        for (let i = 0; i < pending.length; i++) {
+            const nodes = this._entityNodes.get(pending[i]);
+            if (!nodes) continue;
+            if (Array.isArray(nodes)) for (const node of nodes) this._stageAgain(node);
+            else this._stageAgain(nodes);
+        }
+    }
+
+    private _stageAgain(node: RenderNode): void {
+        const transform = node.transform;
+        const drawn = node.enable && !!transform && transform.enable && !node.isDestroyed;
+        if (drawn !== node._gpuCullDrawn) {
+            // Passes leave out what is not drawn: their recorded draws are stale.
+            node._gpuCullDrawn = drawn;
+            this.structureVersion++;
+        }
+        if (node._gpuCullOwner === this && node._gpuCullSync === this._layoutId) this._writeMetadata(node._gpuCullSlot, node, drawn);
+    }
+
+    /** The full pass: reassign the slots and stage every one of them. */
+    private _syncAll(lists: RenderNode[][]): void {
+        const layoutId = ++this._layoutId;
+        this.fullSyncs++;
         this._structureAt = 0;
         this._structureChanged = false;
+        const seenNodes = this._seenNodes, entityNodes = this._entityNodes;
+        entityNodes.clear();
 
-        let count = 0;
+        let count = 0, k = 0;
         for (const list of lists) {
-            for (let n = 0; n < list.length; n++) {
+            for (let n = 0; n < list.length; n++, k++) {
                 const node = list[n];
-                // The slot lives on the node (no per-frame map); owner + syncId tell
-                // whether it belongs to this system and this frame.
-                const cullable = !(node._gpuCullOwner === this && node._gpuCullSync === syncId) && GPUCullSystem.isCullable(node);
+                // The slot lives on the node (no per-frame map); owner + layout id tell
+                // whether it belongs to this system and this layout.
+                const again = node._gpuCullOwner === this && node._gpuCullSync === layoutId;
+                const cullable = !again && GPUCullSystem.isCullable(node);
                 const transform = node.transform;
                 const drawn = node.enable && !!transform && transform.enable && !node.isDestroyed;
                 const materials = node.materials;
@@ -207,21 +332,38 @@ export class GPUCullSystem implements GPUCullDraws {
                 for (let m = 0; m < (materials?.length ?? 0); m++) this._note(materials[m]);
                 this._note((drawn ? 1 : 0) | (cullable ? 2 : 0) | (node.castShadow ? 4 : 0) | (node.shadowCacheMode === 'static' ? 8 : 0));
                 this._note(node.visibleLayer);
+
+                seenNodes[k] = node;
+                this._seenGeometries[k] = node.geometry;
+                this._seenMaterials[k] = materials;
+                this._seenFlags[k] = GPUCullSystem.nodeFlags(node);
+                this._seenLayers[k] = node.visibleLayer;
+                this._seenDraws[k] = GPUCullSystem.drawKey(node);
+                node._gpuCullDrawn = drawn;
+                const entity = node.object3D;
+                if (entity && !again) {
+                    const known = entityNodes.get(entity);
+                    if (!known) entityNodes.set(entity, node);
+                    else if (Array.isArray(known)) known.push(node);
+                    else entityNodes.set(entity, [known, node]);
+                }
+
                 if (!cullable) continue;
                 this._reserve(count + GPUCullSystem.drawsOf(node));
                 node._gpuCullOwner = this;
-                node._gpuCullSync = syncId;
+                node._gpuCullSync = layoutId;
                 node._gpuCullSlot = count;
                 count += this._writeMetadata(count, node, drawn);
             }
         }
+        seenNodes.length = this._seenGeometries.length = this._seenMaterials.length = k;
+        this._seenFlags.length = this._seenLayers.length = this._seenDraws.length = k;
         this._slotCount = count;
         if (this._structureAt !== this._structure.length) {
             this._structure.length = this._structureAt;
             this._structureChanged = true;
         }
         if (this._structureChanged) this.structureVersion++;
-        if (this._buffersFor !== this._capacity) this._createBuffers();
     }
 
     private _note(value: unknown): void {
@@ -244,17 +386,17 @@ export class GPUCullSystem implements GPUCullDraws {
      * @param camera camera of the pass that is drawing
      */
     public getDrawOffset(node: RenderNode, drawIndex: number, camera: Camera3D): number {
-        if (this._camera !== camera || node._gpuCullOwner !== this || node._gpuCullSync !== this._syncId) return -1;
+        if (this._camera !== camera || node._gpuCullOwner !== this || node._gpuCullSync !== this._layoutId) return -1;
         return (node._gpuCullSlot + drawIndex) * GPUCullSystem.DRAW_CMD_BYTES;
     }
 
     /** Like {@link getDrawOffset} without the camera: the node's slot this frame as a byte offset, or -1. */
     public slotOffset(node: RenderNode, drawIndex: number): number {
-        if (node._gpuCullOwner !== this || node._gpuCullSync !== this._syncId) return -1;
+        if (node._gpuCullOwner !== this || node._gpuCullSync !== this._layoutId) return -1;
         return (node._gpuCullSlot + drawIndex) * GPUCullSystem.DRAW_CMD_BYTES;
     }
 
-    /** Id of the last {@link sync}. */
+    /** Id of the last {@link sync}; it changes every frame. */
     public get syncId(): number { return this._syncId; }
     /** Number of slots the buffers hold. */
     public get capacity(): number { return this._buffersFor; }
@@ -276,7 +418,7 @@ export class GPUCullSystem implements GPUCullDraws {
 
     /** Slot of a node's first draw this frame, or -1. For tests and debugging. */
     public getSlot(node: RenderNode): number {
-        return node._gpuCullOwner === this && node._gpuCullSync === this._syncId ? node._gpuCullSlot : -1;
+        return node._gpuCullOwner === this && node._gpuCullSync === this._layoutId ? node._gpuCullSlot : -1;
     }
 
     /** Grow the staging area to hold `want` slots, keeping what is already staged. */
@@ -489,6 +631,16 @@ export class GPUCullSystem implements GPUCullDraws {
         this._hiz = this._hizGpu = null;
         this._prevCamera = null;
         this._syncId++;
+        this._layoutId++;
+        this._seenNodes.length = 0;
+        this._entityNodes.clear();
+        this._pending.length = 0;
+        this._pendingOverflow = true;
+        GPUCullSystem._systems.delete(this);
+        if (GPUCullSystem._systems.size === 0) {
+            Entity._drainCullQueue(() => { });
+            Entity._cullQueue = null;
+        }
         this._capacity = this._slotCount = this._buffersFor = 0;
         this._staging = this._stagingF32 = this._stagingU32 = null;
         this._structure.length = this._slotNodes.length = this._slotBoundVersions.length = this._slotDraws.length = 0;
