@@ -162,8 +162,9 @@ export class SSRPost extends PostBase {
         this.SSR_RayTraceCompute.setSamplerTexture("gBufferTexture", gBufferTexture);
 
         const sky = EntityCollect.instance.getSky(this.view?.scene);
-        if (sky instanceof SkyRenderer)
-            this.SSR_RayTraceCompute.setSamplerTexture(`prefilterMap`, sky.map);
+        // Rays that leave the screen fall back on the sky; a scene without one reflects black.
+        const skyMap = sky instanceof SkyRenderer && sky.map ? sky.map : Engine3D.resFor(this._boundCtx!).defaultSky;
+        this.SSR_RayTraceCompute.setSamplerTexture(`prefilterMap`, skyMap);
 
         this.SSR_RayTraceCompute.workerSizeX = Math.ceil(this.isRetTexture.width / 8);
         this.SSR_RayTraceCompute.workerSizeY = Math.ceil(this.isRetTexture.height / 8);

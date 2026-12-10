@@ -18,6 +18,8 @@
 * **render:** a scene capture with GPU culling on no longer fails to build its first lit pipeline (`SceneCapturePass` now runs after `ReflectionPass`)
 * **render:** reflection probes (`SphereReflection`) work again: a scene with one failed on its first frame, and materials with transmission did not compile for the probe
 * **material:** `HairMaterial` compiles again
+* **material:** `LitSSSShader` (prefab skin materials) and `ReflectionMaterial` compile again
+* **post:** `SSRPost` works in a scene without a sky
 * **shader:** a `QuadShader` / `ViewQuad` created without shader names works; the GLSL converter handles `break` and `discard`
 * **post:** effects added before `startRenderView` no longer throw
 
@@ -36,6 +38,8 @@
   * `VoxelConeTracingGI` — `init()` / `dispose()` were empty
   * `GPUParticleSystem` — allocated a buffer and compiled a compute shader that was never dispatched, with no render path; use `@orillusion/particle`
   * `SkinMaterial` — no shader consumed its `USE_SUBSURFACE` define or subsurface uniforms, so it rendered exactly like `LitMaterial`; use `LitMaterial`
+* **material:** removed `ColorLitMaterial` and `GlassMaterial`: both threw in their constructor and their shaders did not compile; use `LitMaterial` (with `transmissionFactor` for glass)
+* **post:** removed the legacy `SSGIPost`, which produced no picture; use `SSGIPost2`
 * **post:** removed the empty, never-built `@orillusion/post` package (`packages/post`); post effects live in `@orillusion/core`
 
 

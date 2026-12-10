@@ -45,7 +45,7 @@ export let Combine_cs = /* wgsl */`
         let gBuffer = getGBuffer(vec2i(fragCoord));
         let b = textureSampleLevel( inputBTexture, inputBTextureSampler, inputUV , 0.0 );
 
-        let albedoColor = getAbldeoFromGBuffer(gBuffer) / PI ;
+        let albedoColor = getAbldeoFromGBuffer(gBuffer).rgb / PI ;
         let bufferColor = getRGBMColorFromGBuffer(gBuffer)  ;
         var colorA = bufferColor.xyz * updateBuffer.colorIns ;
         var color = b.xyz * updateBuffer.indirectIns * albedoColor ;
