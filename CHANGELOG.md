@@ -1,3 +1,17 @@
+## Unreleased
+
+
+### BREAKING CHANGES
+
+* **core:** removed four exports that were skeletons without a working implementation and had no users in `src/`, `packages/` or `samples/`:
+  * `DeferredRendererJob` — its constructor only threw; extend `RendererJob` and compose passes with `graph.add(...)`
+  * `VoxelConeTracingGI` — `init()` / `dispose()` were empty
+  * `GPUParticleSystem` — allocated a buffer and compiled a compute shader that was never dispatched, with no render path; use `@orillusion/particle`
+  * `SkinMaterial` — no shader consumed its `USE_SUBSURFACE` define or subsurface uniforms, so it rendered exactly like `LitMaterial`; use `LitMaterial`
+* **post:** removed the empty, never-built `@orillusion/post` package (`packages/post`); post effects live in `@orillusion/core`
+
+
+
 ## [0.9.5](https://github.com/Orillusion/orillusion/compare/v0.9.2...v0.9.5) (2026-11-06)
 
 
