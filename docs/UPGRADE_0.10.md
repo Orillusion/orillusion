@@ -65,7 +65,79 @@ engine.setting.render.gpuCullOcclusion = true;   // optional: also cull what is 
 
 Frustum culling runs in a compute pass and the meshes are drawn with indirect draws replayed from cached render bundles. This pays off in scenes with many separate meshes: on an Apple M-series GPU, 20 000 boxes went from about 47 ms to 17–22 ms per frame, and the same scene with cascaded shadows from about 81 ms to 21–25 ms. Shadow maps, point light shadows, reflection probes and scene captures are culled for their own cameras.
 
+The instances of an `InstanceDrawComponent` group are culled one by one (40 000 instanced spheres: about 93 ms to 26 ms per frame), skinned meshes by a box that follows their pose, and meshes with morph targets by a box that follows their influences. Details: [Large scenes: GPU culling](guide/gpu-culling.md).
+
 It is off by default. It has been measured on one machine and tested on Chromium with Metal and with a software rasterizer only; try it on your target devices before shipping with it. A single mesh can opt out with `renderer.gpuCull = false`.
+
+### Shader slots
+
+```ts
+material.setShaderSlots({
+    vertex: `vertexPosition.x += sin(globalUniform.time * 0.002 + vertexPosition.y * 2.0) * 0.1;`,
+    surface: `
+        let stripe = step(0.5, fract(ORI_VertexVarying.vWorldPos.y * materialUniform.slotParam0.x));
+        ORI_ShadingInput.BaseColor = vec4f(mix(ORI_ShadingInput.BaseColor.rgb, materialUniform.slotParam1.rgb, stripe), ORI_ShadingInput.BaseColor.a);`,
+});
+material.setSlotParam(0, new Vector4(4, 0, 0, 0));       // stripes per unit
+material.setSlotParam(1, new Vector4(1, 0.2, 0.1, 0));   // stripe colour
+```
+
+WGSL put into `LitMaterial` and `UnLitMaterial` without writing a shader. The vertex slot also runs in the depth prepass, the shadow maps and the motion vectors, so what it moves casts the right shadow. See [Custom shading with shader slots](guide/shader-slots.md).
+
+### Baked lighting
+
+```ts
+material.lightMap = await engine.res.loadTexture('bake/room_lightmap.png');   // mapped with the second UV set
+material.lightMapIntensity = 1;
+```
+
+See [Baked lighting](guide/light-maps.md).
+
+### HDR output
+
+```ts
+const engine = await Engine3D.init({ canvasConfig: { hdr: true } });
+```
+
+Presents through an `rgba16float` canvas with extended tone mapping, so colours above white reach an HDR display; `engine.context3D.hdrOutput` tells whether it took effect. See [HDR output](guide/hdr-output.md).
+
+### Rendering in a worker
+
+The engine runs in a worker on an `OffscreenCanvas` passed as `canvasConfig.canvas`. The page forwards input with `InputSystem.forwardEvents` and the size with `Context3D.resize`. See [Rendering in a worker](guide/worker-rendering.md).
+
+### Quality levels
+
+```ts
+const level = await Quality.detect();            // 'low' | 'medium' | 'high'
+let adaptive: AdaptiveResolution;
+const engine = await Engine3D.init({
+    canvasConfig: Quality.canvasConfig(level),
+    setting: Quality.settings(level),
+    lateRender: () => adaptive?.update(Time.delta),
+});
+// holds the frame time by changing the resolution the scene is rendered at
+adaptive = new AdaptiveResolution(engine, { targetMs: 1000 / 60, min: 0.6 });
+```
+
+See [Quality levels and adaptive resolution](guide/quality.md).
+
+### Cascade count
+
+`setting.shadow.maxCascades` (1 to 4, default 4) now works, and is each engine's own. Directional lights use it as their cascade count; `light.cascadeNum` can lower it per light.
+
+### Profiling and the inspector
+
+```ts
+const profiler = GPUProfiler.of(engine.context3D);     // GPU time of every render graph pass
+profiler.enabled = true;
+// some frames later
+console.log(profiler.format());
+
+import { Inspector } from '@orillusion/inspector';
+new Inspector(engine, view);                            // scene tree, transform, components, material, pass timings
+```
+
+See [Profiling and the inspector](guide/profiling.md).
 
 ### Smaller additions
 

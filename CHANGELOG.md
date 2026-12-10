@@ -3,7 +3,7 @@
 
 ### Features
 
-* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass (meshes, skinned meshes by a box that follows their pose, and the instances of `InstanceDrawComponent` groups one by one), indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
+* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass (meshes, skinned and morphed meshes by a box that follows their pose and influences, and the instances of `InstanceDrawComponent` groups one by one, for every camera that draws them), indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
 * **texture:** KTX2 textures — Basis Universal (ETC1S / UASTC) transcoded to ASTC / BC7 / ETC2, and raw Vulkan-format payloads; 2D, cube, 2D array and cube array (`KTX2Loader`, `Res.loadKTX2Texture`, glTF `KHR_texture_basisu`)
 * **gltf:** `EXT_meshopt_compression` and `EXT_mesh_gpu_instancing`; instanced groups cast correct shadows, write the depth prepass and motion vectors, and follow `KHR_materials_variants`
 * **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
@@ -31,6 +31,9 @@
 * **post:** `SSRPost` works in a scene without a sky
 * **render:** with `gpuCull`, instanced groups are drawn (they were left out of the cached bundles), and a scene without a single plain mesh no longer throws
 * **shadow:** `setting.shadow.maxCascades` (1 to 4) is each engine's own and is what its directional lights use; any value but the first engine's used to overflow the light buffer
+* **render:** a mesh that is skinned and has morph targets renders: its depth, shadow and motion vector shaders declared two bindings in one place, and its lit pipeline needs nine storage buffers (the device is now asked for what the adapter offers, up to 16)
+* **gltf:** a morph target without normals no longer fails the load
+* **render:** with `gpuCull`, a mesh with morph targets is culled by where its influences put it, not by its unmorphed box
 * **shader:** a `QuadShader` / `ViewQuad` created without shader names works; the GLSL converter handles `break` and `discard`
 * **post:** effects added before `startRenderView` no longer throw
 

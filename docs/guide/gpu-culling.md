@@ -36,8 +36,9 @@ A single mesh opts out with `renderer.gpuCull = false`.
 ## What is culled
 
 * `MeshRenderer` meshes, in the depth prepass, the colour pass, the transparent passes and the shadow passes. Shadow maps, point light shadow faces, reflection probe faces and scene captures are culled for their own cameras.
-* The instances of an `InstanceDrawComponent` group (including glTF `EXT_mesh_gpu_instancing`), one by one, for the view camera and for the shadow cameras of directional and spot lights: 40 000 instanced spheres with about a tenth in view went from about 93 ms to 26 ms per frame, and with cascaded shadows from about 101 ms to 33 ms. Point light shadows, probes and captures still draw every instance.
-* Skinned meshes (`SkinnedMeshRenderer2`), by a box that follows the pose: the spheres its joints can reach. It is a loose bound, so a character is culled a little later than a tight box would allow. Meshes with morph targets are not culled.
+* The instances of an `InstanceDrawComponent` group (including glTF `EXT_mesh_gpu_instancing`), one by one, for every camera that draws them: the view camera, the shadow cameras of directional, spot and point lights, reflection probe faces and scene captures. 40 000 instanced spheres with about a tenth in view went from about 93 ms to 26 ms per frame, and with cascaded shadows from about 101 ms to 33 ms. A group keeps room for 16 cameras per frame (`InstanceDrawComponent.CULL_CAMERAS`, four bytes per instance each; set it before the groups are created); cameras beyond that draw every instance.
+* Skinned meshes (`SkinnedMeshRenderer2`), by a box that follows the pose: the spheres its joints can reach. It is a loose bound, so a character is culled a little later than a tight box would allow.
+* Meshes with morph targets, skinned or not, by their box grown by as much as the current influences can move a vertex.
 * Not culled on the GPU: sprites, water and other renderers of their own. They are drawn as before.
 
 ## Status
