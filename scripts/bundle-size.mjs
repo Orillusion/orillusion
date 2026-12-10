@@ -8,7 +8,8 @@
 // Each entry is a tiny application; it is bundled and minified with vite and
 // the gzip size of the emitted JavaScript is reported: what the page loads at
 // start ("gzip") and what it fetches later, on demand ("lazy": the model
-// loaders behind `engine.res.loadGltf` and friends).
+// loaders behind `engine.res.loadGltf` and friends, and the passes of
+// `setting.render.useOIT`).
 import { build } from 'vite';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +53,7 @@ const entries = {
         view.scene = scene;
         view.camera = camera;
         engine.startRenderView(view);
-    `, 290 * 1024],
+    `, 265 * 1024],
 };
 
 const VIRTUAL = '\0bundle-size-entry:';

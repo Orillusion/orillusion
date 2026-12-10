@@ -1,5 +1,5 @@
 import { test, expect, end } from '../util'
-import { Engine3D, RectLight } from '@orillusion/core';
+import { Engine3D, RectLight, ShaderConverter, ShaderStage } from '@orillusion/core';
 import { CANVAS_H, CANVAS_W, DEFAULT_TOLERANCE, expectVisual, settle, UPDATE_MODE } from './VisualHarness';
 
 // The dev server serves every module untouched, so nothing in the rest of the
@@ -43,17 +43,20 @@ await test('tree-shaken bundle: the prefab loader registers every built-in compo
     }
 })
 
-// Water, fluid and decals are opt-in, and their render passes travel with their components
-// (OptionalPasses). Turning the settings on must add the passes exactly when the application
-// uses the component.
-const OPTIONAL = ['WaterSimulationPass', 'CausticsPass', 'SceneLinearDepthPass', 'UnderwaterPass', 'FluidPass', 'DecalShadowVolumePass'];
-async function passesWithOptionalSettings(bundle: any): Promise<string[]> {
+// Water, fluid, decals and global illumination are opt-in, and their render passes travel with
+// their components (OptionalPasses). Turning the settings on must add the passes exactly when
+// the application uses the component.
+const OPTIONAL = ['WaterSimulationPass', 'CausticsPass', 'SceneLinearDepthPass', 'UnderwaterPass', 'FluidPass', 'DecalShadowVolumePass', 'GIPass'];
+// Order-independent transparency has no component; its passes are fetched by Engine3D.init.
+const OIT = ['TransparentOITPass', 'TransparentDualDepthPeelingPass', 'TransparentResolvePass', 'TransparentDualDepthPeelingResolvePass'];
+async function passesWithOptionalSettings(bundle: any, setting: any = { render: { water: true, fluid: true, decals: true }, gi: { enable: true } }, afterInit?: (engine: any) => void): Promise<string[]> {
     const canvas = document.createElement('canvas');
     canvas.width = CANVAS_W; canvas.height = CANVAS_H;
     canvas.style.cssText = `position:absolute;left:0;top:0;width:${CANVAS_W}px;height:${CANVAS_H}px`;
     document.body.appendChild(canvas);
-    const engine = await bundle.Engine3D.init({ canvasConfig: { canvas, devicePixelRatio: 1 }, setting: { render: { water: true, fluid: true, decals: true } } });
+    const engine = await bundle.Engine3D.init({ canvasConfig: { canvas, devicePixelRatio: 1 }, setting });
     try {
+        afterInit?.(engine);
         const scene = new bundle.Scene3D();
         const view = new bundle.View3D();
         view.scene = scene;
@@ -62,22 +65,48 @@ async function passesWithOptionalSettings(bundle: any): Promise<string[]> {
         engine.startRenderView(view);
         await settle(engine, 5);                    // renders without errors either way
         const graph = engine.getRenderJob(view).graph;
-        return OPTIONAL.filter(name => !!graph.getPass(name));
+        return [...OPTIONAL, ...OIT].filter(name => !!graph.getPass(name));
     } finally {
         engine.dispose();
         canvas.remove();
     }
 }
 
-await test('tree-shaken bundle without water / fluid / decal components: their settings add no passes', async () => {
+await test('tree-shaken bundle without water / fluid / decal / GI components: their settings add no passes', async () => {
     expect((await passesWithOptionalSettings(shaken)).join()).tobe('');
 })
 
-await test('tree-shaken bundle that uses the water / fluid / decal components: their settings add the passes', async () => {
-    const featuresUrl = '/__shaken__/optional-features.js';           // a variable, so that the dev server leaves the import alone
-    const withFeatures = await import(/* @vite-ignore */ featuresUrl);
-    expect(Object.keys(withFeatures.features).length).tobe(3);
+const featuresUrl = '/__shaken__/optional-features.js';               // a variable, so that the dev server leaves the import alone
+const withFeatures = await import(/* @vite-ignore */ featuresUrl);
+
+await test('tree-shaken bundle that uses the water / fluid / decal / GI components: their settings add the passes', async () => {
+    expect(Object.keys(withFeatures.features).length).tobe(4);
     expect((await passesWithOptionalSettings(withFeatures)).join()).tobe(OPTIONAL.join());
+})
+
+await test('tree-shaken bundle: Engine3D.init fetches the OIT passes when useOIT is set', async () => {
+    expect((await passesWithOptionalSettings(shaken, { render: { useOIT: true } })).join()).tobe(OIT.join());
+    expect((await passesWithOptionalSettings(shaken, {})).join()).tobe('');
+})
+
+await test('useOIT switched on after Engine3D.init: the job renders without the OIT passes instead of failing', async () => {
+    // A copy of the engine that has not loaded them yet.
+    expect((await passesWithOptionalSettings(withFeatures, {}, engine => { engine.setting.render.useOIT = true; })).join()).tobe('');
+})
+
+await test('tree-shaken bundle: GLSL shaders need ShaderConverter.enable()', async () => {
+    const glsl = '#version 450\nvoid main() { }';
+    const compile = (bundle: any) => {
+        try { (new bundle.RenderShaderPass('Quad_vert_wgsl', 'Quad_frag_wgsl') as any).preCompileShader(ShaderStage.fragment, glsl); } catch (e) { return String(e.message); }
+        return '';
+    };
+    // Without the converter in the bundle the compiler says what to do ...
+    const message = compile(shaken);
+    if (!message.includes('ShaderConverter.enable()')) throw new Error(`expected a hint at ShaderConverter.enable(), got "${message}"`);
+    // ... an application that enabled it has it ...
+    expect(withFeatures.ShaderConverter.enabled).tobe(true);
+    // ... and where the whole engine is loaded it is on without asking.
+    expect(ShaderConverter.enabled).tobe(true);
 })
 
 // A software rasterizer (CI) needs several seconds per scene, and the regular visual test has

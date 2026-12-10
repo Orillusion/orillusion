@@ -2,7 +2,6 @@ import { View3D } from '../../../core/View3D';
 import { ClusterLightingPass } from '../graph/passes/ClusterLightingPass';
 import { ColorPass } from '../graph/passes/ColorPass';
 import { GBufferResourcePass } from '../graph/passes/GBufferResourcePass';
-import { GIPass } from '../graph/passes/GIPass';
 import { GPUCullPass } from '../graph/passes/GPUCullPass';
 import { GUIPass } from '../graph/passes/GUIPass';
 import { HiZPass } from '../graph/passes/HiZPass';
@@ -17,12 +16,26 @@ import { ShadowPass } from '../graph/passes/ShadowPass';
 import { SkyPass } from '../graph/passes/SkyPass';
 import { SortedTransparentPass } from '../graph/passes/SortedTransparentPass';
 import { TransmissionOpaquePass } from '../graph/passes/TransmissionOpaquePass';
-import { TransparentDualDepthPeelingPass } from '../graph/passes/TransparentDualDepthPeelingPass';
-import { TransparentDualDepthPeelingResolvePass } from '../graph/passes/TransparentDualDepthPeelingResolvePass';
-import { TransparentOITPass } from '../graph/passes/TransparentOITPass';
-import { TransparentResolvePass } from '../graph/passes/TransparentResolvePass';
 import { OptionalPasses } from '../graph/OptionalPasses';
 import { RendererJob } from './RendererJob';
+import { EngineSetting } from '../../../setting/EngineSetting';
+
+// Order-independent transparency has no component of its own to bring its
+// passes along: they are a chunk of their own, fetched when the setting is on.
+OptionalPasses.lazy('useOIT', async () => {
+    const [oit, peeling, resolve, peelingResolve] = await Promise.all([
+        import('../graph/passes/TransparentOITPass'),
+        import('../graph/passes/TransparentDualDepthPeelingPass'),
+        import('../graph/passes/TransparentResolvePass'),
+        import('../graph/passes/TransparentDualDepthPeelingResolvePass'),
+    ]);
+    return {
+        TransparentOITPass: oit.TransparentOITPass,
+        TransparentDualDepthPeelingPass: peeling.TransparentDualDepthPeelingPass,
+        TransparentResolvePass: resolve.TransparentResolvePass,
+        TransparentDualDepthPeelingResolvePass: peelingResolve.TransparentDualDepthPeelingResolvePass,
+    };
+});
 
 /**
  * Forward+ rendering job — the engine's default. Composes the
@@ -40,11 +53,21 @@ import { RendererJob } from './RendererJob';
  * @group GFX
  */
 export class ForwardRendererJob extends RendererJob {
+    /**
+     * Fetch the passes that are loaded on demand (see {@link OptionalPasses})
+     * for the features `setting` switches on. `Engine3D.init` waits for this.
+     */
+    public static async preload(setting: EngineSetting): Promise<void> {
+        if ((setting.render as any).useOIT) await OptionalPasses.load('useOIT');
+    }
+
     constructor(view: View3D) {
         super(view);
         const setting = view.engine3D.setting;
-        const giEnabled = !!setting.gi.enable;
-        const useOIT = !!(setting.render as any).useOIT;
+        const gi = setting.gi.enable ? OptionalPasses.get('gi', 'GlobalIlluminationComponent') : null;
+        const giEnabled = !!gi;
+        const oit = (setting.render as any).useOIT ? OptionalPasses.get('useOIT') : null;
+        const useOIT = !!oit;
         const useGPUCull = !!(setting.render as any).gpuCull;
         const useDecals = !!(setting.render as any).decals;
         // Opt-in features bring their own passes (see OptionalPasses): they
@@ -87,8 +110,8 @@ export class ForwardRendererJob extends RendererJob {
         // GI (DDGI). Gated; depends on shadow inputs which are
         // already added above so its setup() can b.read them
         // and pull the textures from the pool.
-        if (giEnabled) {
-            this.graph.add(GIPass);
+        if (gi) {
+            this.graph.add(gi.GIPass);
         }
 
         // Off-screen scene capture (mirrors / monitors / portals).
@@ -165,11 +188,11 @@ export class ForwardRendererJob extends RendererJob {
         // filter (skips weighted-OIT materials); without it, sorted
         // renders every transparent node.
         this.graph.add(SortedTransparentPass, useOIT ? 'sorted' : 'all');
-        if (useOIT) {
-            this.graph.add(TransparentOITPass);
-            this.graph.add(TransparentDualDepthPeelingPass);
-            this.graph.add(TransparentResolvePass);
-            this.graph.add(TransparentDualDepthPeelingResolvePass);
+        if (oit) {
+            this.graph.add(oit.TransparentOITPass);
+            this.graph.add(oit.TransparentDualDepthPeelingPass);
+            this.graph.add(oit.TransparentResolvePass);
+            this.graph.add(oit.TransparentDualDepthPeelingResolvePass);
         }
 
         // Underwater view of water surfaces — after every color write,

@@ -362,6 +362,7 @@ export class Engine3D {
         let inst = new Engine3D(descriptor.setting);
         await Engine3D._initSharedSubsystems(inst.setting);
         await inst._initInstance(descriptor);
+        await ForwardRendererJob.preload(inst.setting);
         return inst;
     }
 
