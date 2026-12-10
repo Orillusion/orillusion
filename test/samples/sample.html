@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8" />
+    <style>html, body { margin: 0; padding: 0; overflow: hidden; width: 100%; height: 100%; background: #000 } canvas { touch-action: none }</style>
+</head>
+<body>
+    <!-- One sample, loaded the way samples/index.ts loads it, with everything that goes wrong collected for sweep.mjs. -->
+    <script>
+        window.__frames = 0
+        window.__errors = []
+        const note = m => { if (__errors.length < 12) __errors.push(String(m).replace(/\s+/g, ' ').slice(0, 300)) }
+        const raf = window.requestAnimationFrame.bind(window)
+        window.requestAnimationFrame = cb => raf(t => { window.__frames++; cb(t) })
+        addEventListener('error', e => note('error: ' + e.message + ' @ ' + (e.filename || '').split('/').slice(-2).join('/') + ':' + e.lineno))
+        addEventListener('unhandledrejection', e => note('rejection: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)))
+        const error = console.error
+        console.error = (...a) => { note('console.error: ' + a.map(x => x && x.message || x).join(' ')); error.apply(console, a) }
+        if (navigator.gpu) {
+            const requestDevice = GPUAdapter.prototype.requestDevice
+            GPUAdapter.prototype.requestDevice = async function (...a) {
+                const device = await requestDevice.apply(this, a)
+                device.addEventListener('uncapturederror', e => note('gpu: ' + e.error.message))
+                return device
+            }
+        }
+        // a dialog would block the page and the sweep with it
+        window.alert = window.confirm = window.prompt = m => { note('dialog: ' + m); return null }
+    </script>
+    <script type="module">
+        const target = new URLSearchParams(location.search).get('target')
+        import(/* @vite-ignore */ location.origin + '/samples/' + target).then(m => {
+            for (const i in m) return new m[i]().run()
+        }).catch(e => window.__errors.push(('run: ' + (e && (e.stack || e.message) || e)).replace(/\s+/g, ' ').slice(0, 300)))
+    </script>
+</body>
+</html>
