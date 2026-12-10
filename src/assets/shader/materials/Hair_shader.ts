@@ -98,11 +98,6 @@ export let Hair_shader_op: string = /*wgsl*/ `
 
         #if USE_ALPHACUT 
             if( (fragData.Alpha - materialUniform.alphaCutoff) < 0.0 ){
-                #if USEGBUFFER
-                    ORI_FragmentOutput.worldPos = vec4<f32>(0.0,0.0,0.0,1.0);
-                    ORI_FragmentOutput.worldNormal = vec4<f32>(0.0,0.0,0.0,1.0);
-                    ORI_FragmentOutput.material = vec4<f32>(0.0,0.0,0.0,1.0);
-                #endif
                 discard;
             }
         #endif
@@ -221,11 +216,6 @@ fn frag(){
 
     #if USE_ALPHACUT 
         if( (((1.0 - fragData.Alpha) - (1.0 - materialUniform.alphaCutoff))) < 0.0 ){
-            #if USEGBUFFER
-                ORI_FragmentOutput.worldPos = vec4<f32>(0.0,0.0,0.0,1.0);
-                ORI_FragmentOutput.worldNormal = vec4<f32>(0.0,0.0,0.0,1.0);
-                ORI_FragmentOutput.material = vec4<f32>(0.0,0.0,0.0,1.0);
-            #endif
             discard;
         }
     #endif

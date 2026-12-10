@@ -22,7 +22,10 @@ export let Common_frag: string = /*wgsl*/ `
 
     ORI_VertexVarying = vertex_varying;
     ORI_VertexVarying.vWorldNormal = normalize(vertex_varying.vWorldNormal);
+    #if USE_CASTREFLECTION
+    #else
     ORI_FragmentOutput.color = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    #endif
     viewDir = normalize(globalUniform.CameraPos.xyz - ORI_VertexVarying.vWorldPos.xyz) ;
 
     frag();

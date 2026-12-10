@@ -14,6 +14,7 @@ export let Hair_frag: string = /*wgsl*/ `
   #include "Irradiance_frag"
   #include "ColorUtil_frag"
   #include "BxdfDebug_frag"
+  #include "ReflectionCG"
 
   struct FHairTransmittanceData{
     bUseBacklit:bool,
@@ -96,7 +97,7 @@ export let Hair_frag: string = /*wgsl*/ `
       return pow2v3(log(C) / D);
   }
 
-  fn Luminance(  LinearColor : vec3f ) -> f32
+  fn HairLuminance(  LinearColor : vec3f ) -> f32
   {
     return dot( LinearColor, vec3f( 0.3, 0.59, 0.11 ) );
   }
@@ -115,7 +116,7 @@ export let Hair_frag: string = /*wgsl*/ `
     var Wrap = 1.0;
     var NoL = saturate((dot(nN, L) + Wrap) / squareF(1.0 + Wrap));
     var DiffuseScatter = (1.0 / PI) * mix(NoL, KajiyaDiffuse, 0.33) * fragData.Metallic;
-    var Luma = Luminance(BaseColor);
+    var Luma = HairLuminance(BaseColor);
     var ScatterTint = pow(BaseColor / Luma, vec3f(1.0 - Shadow));
     return sqrt(BaseColor) * DiffuseScatter * ScatterTint;
   }
@@ -301,23 +302,30 @@ export let Hair_frag: string = /*wgsl*/ `
     var indirectResult = (iblSpecularResult + iblDiffuseResult * max(sunLight.quadratic,0.05) ) * fragData.Ao ;
     fragData.LightChannel = specColor ;
 
-    // Using stripped down, 'pure log', formula. Parameterized by grey points and dynamic range covered.
-    #if USEGBUFFER
-        var normal_rgba8unorm = (ORI_VertexVarying.vWorldNormal + 1.0) * 0.5;
-        normal_rgba8unorm = clamp(normal_rgba8unorm, vec3<f32>(0.0), vec3<f32>(1.0));
-        ORI_FragmentOutput.worldNormal = vec4<f32>(normal_rgba8unorm,1.0);
-        ORI_FragmentOutput.material = vec4<f32>(1.0,fragData.Roughness,fragData.Metallic,1.0);
-    #endif
-    
-    #if USE_WORLDPOS
-        ORI_FragmentOutput.worldPos = vec4<f32>(ORI_VertexVarying.vWorldPos.xyzw);
-    #endif
-  
     // Linear HDR out; swapchain does the linear-to-sRGB encode.
     // Engine convention: COLOR pass writes premultiplied (rgb*alpha, alpha).
     // OIT_DEPTH_PEEL is the only exception (Common_frag premultiplies later).
     let finalColor = vec3f(specColor + indirectResult);
-    ORI_FragmentOutput.color = vec4<f32>(finalColor * fragData.Albedo.a, fragData.Albedo.a) ;
+    let viewColorPremul = vec4<f32>(finalColor * fragData.Albedo.a, fragData.Albedo.a) ;
+
+    #if USE_OIT_DEPTH_PEEL
+      ORI_FragmentOutput.color = viewColorPremul;
+    #else
+      let gBuffer = packNHMDGBuffer(
+        getGBufferDepth(),
+        fragData.Albedo.rgb,
+        viewColorPremul.rgb,
+        vec3f(fragData.Roughness,fragData.Metallic,fragData.Ao),
+        ORI_VertexVarying.vWorldNormal.rgb,
+        fragData.Albedo.a
+      ) ;
+      #if USE_CASTREFLECTION
+        ORI_FragmentOutput.gBuffer = gBuffer;
+      #else
+        ORI_FragmentOutput.gBuffer = gBuffer;
+        ORI_FragmentOutput.color = viewColorPremul;
+      #endif
+    #endif
 }
 
   `

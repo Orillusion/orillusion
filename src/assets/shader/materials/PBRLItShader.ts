@@ -196,6 +196,9 @@ export let PBRLItShader: string = /*wgsl*/ `
         BxDFShading();
 
         #if USE_TRANSMISSION
+        // A probe capture has no scene colour behind the surface to refract: it keeps the lit result.
+        #if USE_CASTREFLECTION
+        #else
             // KHR_materials_transmission — sample the opaque-world
             // backdrop captured by SceneColorPyramidFeature.
             //
@@ -526,6 +529,7 @@ export let PBRLItShader: string = /*wgsl*/ `
             let outAlpha = mix(outAlphaOpaque, cutoutAlpha, alphaMode);
             let outRGB = mix(dragonOpaqueRGB, cutoutRGB, alphaMode);
             ORI_FragmentOutput.color = vec4f(outRGB, outAlpha);
+        #endif
         #endif
     }
 `

@@ -20,7 +20,8 @@ import { RendererMask } from '../../passRenderer/state/RendererMask';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { ClusterLightingPass } from './ClusterLightingPass';
-import { preInitPassPipelines } from './_helpers';
+import { GPUCullPass } from './GPUCullPass';
+import { dependOnIfRegistered, preInitPassPipelines } from './_helpers';
 
 /**
  * Published handle name for the pre-filtered reflection environment
@@ -95,6 +96,7 @@ export class ReflectionPass extends RenderGraphPass {
         this._preFilteredCompute.setUniformBuffer('uniformData', this._preFilteredUniform);
 
         b.write<VirtualTexture>(REFLECTION_CUBE_MAP, () => this.outTexture);
+        dependOnIfRegistered(b, 'GPUCullPass');
     }
 
     /** Mark the cube-face cache dirty so the next frame re-renders all
@@ -104,6 +106,9 @@ export class ReflectionPass extends RenderGraphPass {
     }
 
     public execute(ctx: RenderGraphPassContext): void {
+        // Lit pipelines bind the atlas and the probe list; the faces drawn below build theirs,
+        // so both have to be known before the first one is.
+        GlobalBindGroup.getReflectionEntries(ctx.view.scene).reflectionMap = this.outTexture;
         this._render(ctx.view, ctx.occlusion);
         this._compute(ctx.view);
     }
@@ -138,8 +143,6 @@ export class ReflectionPass extends RenderGraphPass {
             if (!shouldRender) continue;
             reflection.needUpdate = false;
             this._needUpdate = true;
-            this._renderContext.beginOpaqueRenderPass();
-            const encoder = this._renderContext.encoder;
             const offsetY = i * space;
 
             reflection.transform.updateWorldMatrix();
@@ -158,10 +161,23 @@ export class ReflectionPass extends RenderGraphPass {
                 (this._cubeCamera as any).front_camera,
                 (this._cubeCamera as any).back_camera,
             ];
+            // With `setting.render.gpuCull`: the slots culled for each face's camera. All six
+            // are culled before the pass that draws the faces is begun.
+            const culled = faces.map(camera => {
+                camera.onUpdate();
+                camera.transform.updateWorldMatrix(true);
+                return GPUCullPass.cullFor(view, camera);
+            });
+            this._renderContext.beginOpaqueRenderPass();
+            const encoder = this._renderContext.encoder;
             for (let f = 0; f < 6; f++) {
                 encoder.setViewport(space * f, offsetY, space, space, 0.0, 1.0);
+                this._renderContext.gpuCull = culled[f];
+                this._renderContext.gpuCullCamera = faces[f];
                 this._renderFace(view, faces[f], encoder, occlusion, cluster);
             }
+            this._renderContext.gpuCull = null;
+            this._renderContext.gpuCullCamera = null;
             this._renderContext.endRenderPass();
         }
         this._onChange = false;
