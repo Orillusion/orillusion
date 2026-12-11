@@ -11,6 +11,7 @@ Short, task-oriented pages for the parts of the engine that have no obvious star
 | [HDR output](hdr-output.md) | `canvasConfig.hdr`, tone mapping |
 | [Quality levels and adaptive resolution](quality.md) | `Quality`, `AdaptiveResolution` |
 | [Baked lighting](light-maps.md) | `LitMaterial.lightMap` |
+| [Cluster level of detail](cluster-lod.md) | `@orillusion/cluster`: `ClusterBuilder`, `ClusterRenderer` |
 | [Compressed assets](compressed-assets.md) | KTX2 textures, meshopt and instanced glTF |
 | [Testing](testing.md) | The test suite, screenshot baselines, smoke tests, the sample sweep |
 | [Performance baseline](performance-baseline.md) | `npm run bench`, and one machine's numbers |

@@ -17,6 +17,8 @@
 * **camera:** `Camera3D.setClipPlanes(near, far)` changes the planes and rebuilds the projection at once
 * **animation:** `SkinnedMeshRenderer2.computePoseBound()`: the world-space box of a skinned mesh in its current pose
 * **profiling:** `GPUProfiler` (`GPUProfiler.of(engine.context3D)`) times every render graph pass on the GPU with timestamp queries
+* **cluster:** new package `@orillusion/cluster`: cluster level of detail. `ClusterBuilder` cuts a mesh into clusters with coarser levels above them (in the browser, a worker or Node; `orillusion-cluster model.glb` on the command line), `ClusterRenderer` draws many instances of it and picks on the GPU, per instance and per cluster, the detail each camera needs — view, shadow, probe and capture cameras
+* **render:** `USE_VERTEX_PULL`: the standard vertex stage (colour, depth, shadow and motion vector passes) can take its vertex from a function the drawing node supplies instead of from vertex buffers; `CameraCullHooks` calls registered nodes before the render pass of every camera of a frame
 * **test:** screenshot regression tests
 
 

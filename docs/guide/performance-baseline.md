@@ -23,6 +23,14 @@ BENCH_OUT=bench.json npm run bench
 | `Sample_InstancedrawCall` | 17.8 | 21.4 | 59.5 |
 | `Sample_InstancedrawCall2` | 14.3 | 16.1 | 33.5 |
 
+Cluster level of detail (`@orillusion/cluster`), same machine and day, 10 s warm-up, 10 s measured, on `feature/cluster-lod`:
+
+| Case | median ms | mean ms | 95th percentile ms |
+| --- | --- | --- | --- |
+| cluster LOD, 10 000 instances of a million triangles | 59.0 | 57.4 | 201.4 |
+| cluster LOD, 2 500 instances of 130 000 triangles | 20.9 | 22.6 | 58.5 |
+| no LOD, 2 500 instances of 130 000 triangles (`?mode=instanced`) | 270.3 | 257.7 | 800.6 |
+
 ## Reading the numbers
 
 * They are one machine's. A second run a few minutes earlier, with a 6 s warm-up, gave medians within a few percent for the heavy cases (99.9, 21.0, 62.7, 115.8 ms) and up to 30 % off for the light ones (14.0 and 21.4 ms for the two instanced samples): below about 20 ms a frame the noise is as large as most changes worth measuring. Run a case several times before believing a difference.
