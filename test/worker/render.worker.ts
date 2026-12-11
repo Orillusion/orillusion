@@ -5,7 +5,8 @@ import { buildScene, captureGrid, frames } from './scene';
 //   { type: 'init', canvas }            -> { type: 'ready', grid, format, hasDocument }
 //   { type: 'input', event: {type, event} } (as InputSystem.forwardEvents posts them)
 //   { type: 'state' }                   -> { type: 'state', mouseX, mouseY, downs, width, height, grid }
-//   { type: 'resize', width, height }
+//   { type: 'resize', width, height, pixelRatio? }
+//   { type: 'ratio', ratio }            (Context3D.setPixelRatio)
 
 let engine: Engine3D, view: View3D;
 let downs = 0;
@@ -28,12 +29,21 @@ self.onmessage = async (message: MessageEvent) => {
         } else if (data.type === 'input') {
             engine.inputSystem.forward(data.event.type, data.event.event);
         } else if (data.type === 'resize') {
-            engine.context3D.resize(data.width, data.height);
+            engine.context3D.resize(data.width, data.height, data.pixelRatio);
+        } else if (data.type === 'ratio') {
+            engine.context3D.setPixelRatio(data.ratio);
         } else if (data.type === 'state') {
             await frames(engine, 4);
             (self as any).postMessage({
                 type: 'state', mouseX: engine.inputSystem.mouseX, mouseY: engine.inputSystem.mouseY, downs,
                 width: engine.context3D.windowWidth, height: engine.context3D.windowHeight, grid: await captureGrid(engine, view), errors,
+                clientWidth: engine.context3D.clientWidth, clientHeight: engine.context3D.clientHeight, pixelRatio: engine.context3D.pixelRatio,
+                // The ray through the middle of the canvas runs along the camera's view direction.
+                centre: (() => {
+                    const ray = view.camera.screenPointToRay(engine.context3D.clientWidth / 2, engine.context3D.clientHeight / 2);
+                    const forward = view.camera.transform.forward;
+                    return ray.direction.x * forward.x + ray.direction.y * forward.y + ray.direction.z * forward.z;
+                })(),
             });
         }
     } catch (e) {

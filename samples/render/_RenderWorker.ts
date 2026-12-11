@@ -7,7 +7,7 @@ let engine: Engine3D;
 
 self.onmessage = async ({ data }: MessageEvent) => {
     if (data.type === 'init') {
-        engine = await Engine3D.init({ canvasConfig: { canvas: data.canvas as OffscreenCanvas, devicePixelRatio: 1 }, setting: { shadow: { enable: true, shadowBound: 60 } } as any });
+        engine = await Engine3D.init({ canvasConfig: { canvas: data.canvas as OffscreenCanvas, devicePixelRatio: data.pixelRatio }, setting: { shadow: { enable: true, shadowBound: 60 } } as any });
         const scene = new Scene3D();
         const camera = CameraUtil.createCamera3DObject(scene);
         camera.perspective(45, data.canvas.width / data.canvas.height, 0.1, 500);
@@ -62,7 +62,7 @@ self.onmessage = async ({ data }: MessageEvent) => {
     } else if (data.type === 'input') {
         engine?.inputSystem.forward(data.event.type, data.event.event);
     } else if (data.type === 'resize') {
-        engine?.context3D.resize(data.width, data.height);
+        engine?.context3D.resize(data.width, data.height, data.pixelRatio);
         for (const view of (engine as any)?.views ?? []) view.camera?.perspective(45, data.width / data.height, 0.1, 500);
     }
 };

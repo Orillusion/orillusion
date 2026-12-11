@@ -376,12 +376,17 @@ export class Context3D extends CEventDispatcher {
      * `windowHeight`, `presentationSize`, `aspect` and dispatches a RESIZE event.
      */
     public updateSize() {
-        this._pixelRatio = this.canvasConfig?.devicePixelRatio || (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-        this._pixelRatio = Math.min(this._pixelRatio, 2.0);
-        // An OffscreenCanvas has no client size: its backing store is what `resize` set.
+        const asked = this.canvasConfig?.devicePixelRatio || (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+        this._pixelRatio = Math.min(asked, 2.0);
         const dom = this.isDOMCanvas;
-        let w = dom ? Math.floor(this.canvas.clientWidth * this._pixelRatio) : this.canvas.width;
-        let h = dom ? Math.floor(this.canvas.clientHeight * this._pixelRatio) : this.canvas.height;
+        // An OffscreenCanvas has no client size: it is what `resize` was told, or at first
+        // what the canvas was given by the page.
+        if (!dom && !this._clientWidth) {
+            this._clientWidth = this.canvas.width / asked;
+            this._clientHeight = this.canvas.height / asked;
+        }
+        let w = dom ? Math.floor(this.canvas.clientWidth * this._pixelRatio) : Math.max(1, Math.round(this._clientWidth * this._pixelRatio));
+        let h = dom ? Math.floor(this.canvas.clientHeight * this._pixelRatio) : Math.max(1, Math.round(this._clientHeight * this._pixelRatio));
         if (w != this.windowWidth || h != this.windowHeight) {
             this.canvas.width = this.windowWidth = w;
             this.canvas.height = this.windowHeight = h;
@@ -396,30 +401,49 @@ export class Context3D extends CEventDispatcher {
 
     private _onResized: (() => Promise<void>) | null = null;
 
+    private _clientWidth: number = 0;
+    private _clientHeight: number = 0;
+
+    /** Width of the canvas on the page, in CSS pixels. Pointer coordinates are in this space. */
+    public get clientWidth(): number {
+        return this.isDOMCanvas ? this.canvas.clientWidth : this._clientWidth;
+    }
+
+    /** Height of the canvas on the page, in CSS pixels. */
+    public get clientHeight(): number {
+        return this.isDOMCanvas ? this.canvas.clientHeight : this._clientHeight;
+    }
+
     /**
-     * Set the size of an OffscreenCanvas, in physical pixels. A canvas of the page is
-     * followed by itself; one that was transferred to a worker is not, so the page sends
-     * its size (client size times `devicePixelRatio`) and the worker calls this.
+     * Set the size of an OffscreenCanvas. A canvas of the page is followed by itself; one
+     * that was transferred to a worker is not, so the page sends its size and the worker
+     * calls this.
+     * @param width client width times the page's `devicePixelRatio`
+     * @param height client height times the page's `devicePixelRatio`
+     * @param pixelRatio the page's `devicePixelRatio`. It is what relates pointer coordinates
+     * (CSS pixels) to the picture; leave it out to keep the ratio in use. Above 2 the scene
+     * is rendered at 2, as on the page.
      */
-    public resize(width: number, height: number): void {
+    public resize(width: number, height: number, pixelRatio?: number): void {
         if (this.isDOMCanvas) return;
-        width = Math.max(1, Math.floor(width)); height = Math.max(1, Math.floor(height));
-        if (width === this.windowWidth && height === this.windowHeight) return;
-        this.canvas.width = width;
-        this.canvas.height = height;
+        const ratio = pixelRatio && pixelRatio > 0 ? pixelRatio : this._pixelRatio;
+        const clientWidth = Math.max(1, width) / ratio, clientHeight = Math.max(1, height) / ratio;
+        if (clientWidth === this._clientWidth && clientHeight === this._clientHeight && Math.min(ratio, 2) === this._pixelRatio) return;
+        this._clientWidth = clientWidth;
+        this._clientHeight = clientHeight;
+        this.canvasConfig = { ...(this.canvasConfig ?? {}), devicePixelRatio: ratio };
         void this._onResized?.();
     }
 
     /**
      * Render at another resolution: `ratio` physical pixels per CSS pixel of the canvas,
      * between 0.25 and 2. The canvas keeps its size on the page; the render targets are
-     * reallocated. For an OffscreenCanvas use {@link resize}.
+     * reallocated.
      */
     public setPixelRatio(ratio: number): void {
         ratio = Math.min(2, Math.max(0.25, ratio));
         this.canvasConfig = { ...(this.canvasConfig ?? {}), devicePixelRatio: ratio };
-        if (this.isDOMCanvas) void this._onResized?.();
-        else this._pixelRatio = ratio;
+        void this._onResized?.();
     }
 
     private static _nextLabel: number = 0;

@@ -95,6 +95,36 @@ await test('a size sent by the page resizes the worker\'s targets', async () => 
     if (range < 0.2) throw new Error(`flat picture after the resize (range ${range.toFixed(3)})`);
 })
 
+await test('with the page\'s pixel ratio the worker knows the canvas in CSS pixels', async () => {
+    // A 200 x 120 canvas on a screen with two physical pixels per CSS pixel.
+    worker.postMessage({ type: 'resize', width: 400, height: 240, pixelRatio: 2 });
+    const answer = next('state');
+    worker.postMessage({ type: 'state' });
+    const state = await answer;
+    expect(state.width).tobe(400);
+    expect(state.height).tobe(240);
+    expect(state.clientWidth).tobe(200);
+    expect(state.clientHeight).tobe(120);
+    expect(state.pixelRatio).tobe(2);
+    // Screen points are CSS pixels: the middle of the canvas is the middle of the view.
+    if (!(Math.abs(state.centre) > 0.999)) throw new Error(`the ray through the middle of the canvas is off the view direction (dot ${state.centre})`);
+    if (state.errors.length) throw new Error(`GPU error in the worker: ${state.errors[0]}`);
+})
+
+await test('setPixelRatio changes the resolution of an OffscreenCanvas, not its size on the page', async () => {
+    worker.postMessage({ type: 'ratio', ratio: 1 });
+    const answer = next('state');
+    worker.postMessage({ type: 'state' });
+    const state = await answer;
+    expect(state.width).tobe(200);
+    expect(state.height).tobe(120);
+    expect(state.clientWidth).tobe(200);
+    expect(state.pixelRatio).tobe(1);
+    expect(state.grid.width).tobe(200);
+    if (!(Math.abs(state.centre) > 0.999)) throw new Error(`the ray through the middle of the canvas is off the view direction (dot ${state.centre})`);
+    if (state.errors.length) throw new Error(`GPU error in the worker: ${state.errors[0]}`);
+})
+
 worker.terminate();
 canvas.remove();
 setTimeout(end, 500)

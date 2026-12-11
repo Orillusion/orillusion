@@ -14,12 +14,12 @@ class Sample_WorkerRendering {
         const canvas = document.createElement('canvas');
         canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none';
         document.body.appendChild(canvas);
-        const size = () => ({ width: Math.max(1, Math.floor(canvas.clientWidth * devicePixelRatio)), height: Math.max(1, Math.floor(canvas.clientHeight * devicePixelRatio)) });
-        Object.assign(canvas, size());
+        const size = () => ({ width: Math.max(1, Math.floor(canvas.clientWidth * devicePixelRatio)), height: Math.max(1, Math.floor(canvas.clientHeight * devicePixelRatio)), pixelRatio: devicePixelRatio });
+        Object.assign(canvas, { width: size().width, height: size().height });
 
         const worker = new Worker(new URL('./_RenderWorker.ts', import.meta.url), { type: 'module' });
         const offscreen = canvas.transferControlToOffscreen();
-        worker.postMessage({ type: 'init', canvas: offscreen }, [offscreen]);
+        worker.postMessage({ type: 'init', canvas: offscreen, pixelRatio: devicePixelRatio }, [offscreen]);
         InputSystem.forwardEvents(canvas, event => worker.postMessage({ type: 'input', event }));
         new ResizeObserver(() => worker.postMessage({ type: 'resize', ...size() })).observe(canvas);
 

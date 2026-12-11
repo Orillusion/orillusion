@@ -54,8 +54,8 @@ export class CameraUtil {
         // the canvas rect), matching Projection(); don't subtract the canvas
         // offset a second time.
         let ctx = ctxOf(camera);
-        let w = ctx.canvas.clientWidth;
-        let h = ctx.canvas.clientHeight;
+        let w = ctx.clientWidth;
+        let h = ctx.clientHeight;
         return CameraUtil.UnProjectionNDC((sX / w - 0.5) * 2, -(sY / h - 0.5) * 2, sZ, camera);
     }
 
@@ -101,8 +101,8 @@ export class CameraUtil {
         cameraToWorld.perspectiveMultiplyPoint3(point, outP);
 
         let ctx = ctxOf(camera);
-        let w = ctx.canvas.clientWidth / 2;
-        let h = ctx.canvas.clientHeight / 2;
+        let w = ctx.clientWidth / 2;
+        let h = ctx.clientHeight / 2;
 
         // let w = camera.viewPort.width / 2;
         // let h = camera.viewPort.height / 2;
@@ -129,8 +129,8 @@ export class CameraUtil {
         // let h = camera.viewPort.height / 2;
 
         let ctx = ctxOf(camera);
-        let w = ctx.canvas.clientWidth / 2;
-        let h = ctx.canvas.clientHeight / 2;
+        let w = ctx.clientWidth / 2;
+        let h = ctx.clientHeight / 2;
 
         outP.x = (sceneX - w) / w;
         outP.y = (h - sceneY) / h;
