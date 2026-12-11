@@ -67,7 +67,9 @@ export default defineConfig(option => ({
     publicDir: option.command === 'build' ? false : 'public',
     resolve: {
         alias,
-        mainFields: ['module:dev', 'module']
+        mainFields: ['module:dev', 'module'],
+        // the same for packages with an exports map: their sources, not a build that may be stale
+        conditions: ['module:dev']
     },
     plugins: option.command === 'build' ? undefined : [shakenBundles(), {
         name: 'autoIndex',

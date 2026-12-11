@@ -9,6 +9,7 @@
     "types": "./dist/index.d.ts",
     "exports": {
         ".": {
+            "module:dev": "./index.ts",
             "types": "./dist/index.d.ts",
             "import": "./dist/graphic.es.js",
             "require": "./dist/graphic.umd.js"
