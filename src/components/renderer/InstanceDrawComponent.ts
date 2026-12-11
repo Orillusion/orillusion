@@ -65,6 +65,7 @@ export class InstanceDrawComponent extends RenderNode {
      * index buffers.
      */
     public start(): void {
+        this._started = true;
 
         let meshRenders: MeshRenderer[] = [];
         this.object3D.getComponents(MeshRenderer, meshRenders, true);
@@ -86,6 +87,11 @@ export class InstanceDrawComponent extends RenderNode {
                 // A group that comes back after a regrouping (a material variant
                 // selected again) takes its buffer back instead of a new one.
                 let matrixBuffer = this._buffers.get(key);
+                // Unless the group has grown past what that buffer holds.
+                // (It is let go, not destroyed: bind groups of the frame in flight still name it.)
+                if (matrixBuffer && matrixBuffer.memory.shareDataBuffer.byteLength < meshRenders.length * (1 + this._cullCameras) * 4) {
+                    matrixBuffer = null;
+                }
                 if (!matrixBuffer) {
                     // The instances, and after them a region for every camera the group can be
                     // culled for on the GPU in one frame (see gpuCullInstances).
@@ -278,9 +284,12 @@ export class InstanceDrawComponent extends RenderNode {
         return region === undefined ? null : this._cullGroups.get(key)?.regions[region]?.args ?? null;
     }
 
+    private _started: boolean = false;
+
     /** Clear the current grouping and rebuild it from the child renderers. */
     public reset(){
-        if(this._keyRenderGroup.size > 0){
+        // Also for a holder that had no children when it started and has some now.
+        if(this._started && this._keyRenderGroup){
             this._keyRenderGroup.clear()
             this._keyBufferGroup.clear()
             this._keyIdsGroup.clear()

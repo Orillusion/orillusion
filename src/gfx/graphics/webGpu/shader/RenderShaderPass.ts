@@ -567,6 +567,33 @@ export class RenderShaderPass extends ShaderPassBase {
             this._textureChange = false;
             this.genGroups(this._textureGroup, this.shaderReflection.groups, true);
         }
+        if (this._bufferGroups) {
+            // Only the bindings change: the material's uniform buffer stays the one it is
+            // (a material shared by two skins or two views swaps buffers every frame).
+            this._rebinding = true;
+            for (const group of this._bufferGroups) this.genGroups(group, this.shaderReflection.groups, true);
+            this._rebinding = false;
+            this._bufferGroups = null;
+        }
+    }
+
+    private _rebinding: boolean = false;
+
+    /** Bind groups to make again: one of their buffers was replaced by another. */
+    private _bufferGroups: Set<number> | null = null;
+
+    /**
+     * A buffer given under a name that already had one. The bind group that names the old
+     * buffer is made again at the next apply; without this the pass kept drawing from the
+     * buffer it was first given (an instanced group that grew kept its old instance ids).
+     */
+    protected noticeBufferChange(name: string) {
+        const groups = this.shaderReflection?.groups;
+        if (!groups || !this.bindGroups) return;
+        // group 0 is the view's
+        for (let g = 1; g < groups.length; g++) {
+            if (this.bindGroups[g] && groups[g]?.some(info => info && info.varName === name)) (this._bufferGroups ??= new Set()).add(g);
+        }
     }
 
     /**
@@ -877,7 +904,7 @@ export class RenderShaderPass extends ShaderPassBase {
                                 }
                                 uniforms.push(this.uniforms[field.name]);
                             }
-                            this.materialDataUniformBuffer.initDataUniform(uniforms);
+                            if (!(this._rebinding && this.materialDataUniformBuffer.uniformNodes?.length)) this.materialDataUniformBuffer.initDataUniform(uniforms);
                         }
 
                         if (!buffer._boundCtx && this._boundCtx) bindCtx(buffer, this._boundCtx);
