@@ -8,12 +8,13 @@ The full list of changes is in [CHANGELOG.md](../CHANGELOG.md). This page covers
 
 `import ... from '@orillusion/core'` now resolves to per-module files in `dist/es`, and the package is marked `"sideEffects": false`, so a bundler keeps only what the application uses. A scene with a lit mesh, a light and the sky is about 257 KB gzipped at start-up; the model loaders and the OIT passes are fetched when they are first needed.
 
-Three things are no longer set up behind the application's back:
+Four things are no longer set up behind the application's back:
 
 | If the application | it now has to |
 | --- | --- |
 | passes shaders written in GLSL | call `ShaderConverter.enable()` once at start-up |
 | uses order-independent transparency | set `setting.render.useOIT` in `Engine3D.init`, or `await OptionalPasses.load('useOIT')` before `startRenderView` |
+| uses GPU culling | set `setting.render.gpuCull` in `Engine3D.init`, or `await OptionalPasses.load('gpuCull')` before `startRenderView` |
 | uses water, fluid, decals or GI | nothing, as long as it uses `WaterRenderer`, `FluidRenderer`, `DecalComponent`, `GlobalIlluminationComponent`: their passes come with the component |
 
 Applications that load the single-file builds (`dist/orillusion.es.js`, `dist/orillusion.umd.js`, a `<script>` tag or an import map) are not affected.
@@ -101,9 +102,29 @@ const engine = await Engine3D.init({ canvasConfig: { hdr: true } });
 
 Presents through an `rgba16float` canvas with extended tone mapping, so colours above white reach an HDR display; `engine.context3D.hdrOutput` tells whether it took effect. See [HDR output](guide/hdr-output.md).
 
+### Pictures that change
+
+A few fixes change what existing scenes look like:
+
+* A base colour texture in an sRGB format (`res.loadTexture(url, null, false, 'srgb')`, `new BitmapTexture2D(true, ctx, 'srgb')`, a KTX2 file that says sRGB) was decoded twice and came out too dark. It is decoded once now: such surfaces are brighter. `LitMaterial.baseMap` sets the `USE_SRGB_ALBEDO` define from the texture's format.
+* `@orillusion/atmosphere`: the sky is a little brighter and bluer near the ground; two of its lookup tables were read upside down.
+* Anisotropic highlights above a roughness of about 0.54 fade out instead of turning sideways.
+* `ColorGradingPost` added before `startRenderView` now grades the tone-mapped picture, as it always did when added later.
+* glTF files with `COLOR_0`: the vertex colours are shown (they were ignored).
+* `BitmapTexture2D.load` and `res.loadTexture` reject when the file cannot be fetched or decoded. Code that did not await or catch them now sees an unhandled rejection where it used to wait for ever.
+* glTF files with `EXT_mesh_gpu_instancing` or `KHR_materials_variants`: double-sided, blended and transmissive materials are drawn as such (clones used to lose that).
+
+### glTF material defaults
+
+Nothing changes by default: a material that leaves out `roughnessFactor` gets 0.5, and one without a `pbrMetallicRoughness` block is a non-metal, as before. glTF 2.0 defines both factors as 1, which is what other viewers show (and darker without an environment map). To read files that way, before loading:
+
+```ts
+GLTFParser.materialDefaults = { metallicFactor: 1, roughnessFactor: 1 };
+```
+
 ### Rendering in a worker
 
-The engine runs in a worker on an `OffscreenCanvas` passed as `canvasConfig.canvas`. The page forwards input with `InputSystem.forwardEvents` and the size with `Context3D.resize`. See [Rendering in a worker](guide/worker-rendering.md).
+The engine runs in a worker on an `OffscreenCanvas` passed as `canvasConfig.canvas`. The page forwards input with `InputSystem.forwardEvents` and its size and pixel ratio with `Context3D.resize(width, height, pixelRatio)`. See [Rendering in a worker](guide/worker-rendering.md).
 
 ### Quality levels
 

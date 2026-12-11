@@ -3,16 +3,18 @@
 
 ### Features
 
-* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass (meshes, skinned and morphed meshes by a box that follows their pose and influences, and the instances of `InstanceDrawComponent` groups one by one, for every camera that draws them), indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
+* **render:** GPU-driven culling (`setting.render.gpuCull`): frustum culling in a compute pass (meshes, skinned and morphed meshes by a box that follows their pose and influences (per-joint boxes, per-axis morph spans), and the instances of `InstanceDrawComponent` groups one by one, for every camera that draws them), indirect draws replayed from cached render bundles (`gpuCullBundles`), Hi-Z occlusion culling without a frame of delay (`gpuCullOcclusion`), also for directional and point light shadows, reflection probes and scene captures
 * **texture:** KTX2 textures — Basis Universal (ETC1S / UASTC) transcoded to ASTC / BC7 / ETC2, and raw Vulkan-format payloads; 2D, cube, 2D array and cube array (`KTX2Loader`, `Res.loadKTX2Texture`, glTF `KHR_texture_basisu`)
 * **gltf:** `EXT_meshopt_compression` and `EXT_mesh_gpu_instancing`; instanced groups cast correct shadows, write the depth prepass and motion vectors, and follow `KHR_materials_variants`
-* **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders and the OIT passes are fetched on demand
+* **build:** `@orillusion/core` is tree-shakeable (`"sideEffects": false`, per-module output in `dist/es`); model loaders, the KTX2 loader, the OIT passes and GPU culling are fetched on demand
 * **render:** HDR output: `canvasConfig.hdr` presents through an `rgba16float` canvas with extended tone mapping, so colors above white reach an HDR display
 * **core:** the engine runs in a worker on an `OffscreenCanvas` (`canvasConfig.canvas`), with input forwarded from the page (`InputSystem.forwardEvents` / `forward`) and the size set with `Context3D.resize`
 * **material:** shader slots: `material.setShaderSlots({ vertex, surface, color, ... })` puts WGSL into `LitMaterial` and `UnLitMaterial` without writing a shader; the vertex slot runs in the depth prepass, the shadow maps and the motion vectors too
 * **material:** `LitMaterial.lightMap` / `lightMapIntensity`: baked lighting on the second UV set
 * **setting:** `Quality`: device class detection and matching settings (`Quality.detect`, `Quality.settings`, `Quality.canvasConfig`); `AdaptiveResolution` keeps the frame time by changing the render resolution (`Context3D.setPixelRatio`)
 * **inspector:** new package `@orillusion/inspector`: a panel with the scene tree, the transform, components and material of the selected object, and per-pass GPU timings
+* **material:** vertex colours: `material.vertexColors = true` multiplies the base colour of `LitMaterial` and `UnLitMaterial` by the geometry's `color` attribute; glTF `COLOR_0` (RGB or RGBA, floats or normalized integers) is loaded and switches it on
+* **camera:** `Camera3D.setClipPlanes(near, far)` changes the planes and rebuilds the projection at once
 * **animation:** `SkinnedMeshRenderer2.computePoseBound()`: the world-space box of a skinned mesh in its current pose
 * **profiling:** `GPUProfiler` (`GPUProfiler.of(engine.context3D)`) times every render graph pass on the GPU with timestamp queries
 * **test:** screenshot regression tests
@@ -34,6 +36,30 @@
 * **render:** a mesh that is skinned and has morph targets renders: its depth, shadow and motion vector shaders declared two bindings in one place, and its lit pipeline needs nine storage buffers (the device is now asked for what the adapter offers, up to 16)
 * **gltf:** a morph target without normals no longer fails the load
 * **render:** with `gpuCull`, a mesh with morph targets is culled by where its influences put it, not by its unmorphed box
+* **render:** a lit mesh that is skinned and morphed renders on devices with eight storage buffers per stage: buffers are bound only for the shader stages that read them
+* **render:** with `gpuCull`, instances and skinned meshes under a non-uniformly scaled parent of rotated children are no longer culled while part of them shows; a scene of instanced groups only culls them for shadow, probe and capture cameras too; a disposed engine no longer keeps its skinned and morphed meshes alive
+* **material:** shader slots set before the material is first used (and on a clone) reach the depth, shadow and motion vector passes; a clone keeps `lightMap` and its intensity; a light map on a mesh without a second UV set uses the first
+* **worker:** `camera.screenPointToRay`, picking and `setPixelRatio` / `AdaptiveResolution` work for an engine on an `OffscreenCanvas`: `Context3D.resize(width, height, pixelRatio)` takes the page's pixel ratio, `Context3D.clientWidth` / `clientHeight` give the canvas's CSS size
+* **input:** keys typed into a text field of the page are not key events for the scene
+* **setting:** `AdaptiveResolution` does not lower the resolution because of a frame rate cap, and keeps to the ratios `setPixelRatio` takes; `Quality.detect` asks for the adapter the engine uses
+* **inspector:** leaves the application's `GPUProfiler` state as it found it, drops a destroyed object, and goes away with a disposed engine (`engine.disposed`)
+* **render:** with `gpuCull`, a mesh of several draws (materials or sub-geometries) keeps its own box and matrix when other meshes are added, removed, shown or hidden; a geometry may gain a sub-geometry while it is drawn; the cull views of destroyed lights and captures are released
+* **render:** a render pass given another storage buffer under a name it already had draws from the new one (it kept the first): `InstanceDrawComponent.reset()` takes in children added since the group started, also more than it started with
+* **gltf:** a `KHR_texture_basisu` base colour is no longer decoded from sRGB twice (it rendered too dark); `LitMaterial.baseMap` sets `USE_SRGB_ALBEDO` from the texture's format
+* **gltf:** quantized morph target deltas (`KHR_mesh_quantization`) are dequantized; a meshopt decoder script that fails to load rejects the load instead of hanging it; external KTX2 images go through `onUrl` and `headers`; KTX2 textures in a `.glb` load with several engines alive
+* **material:** `LitMaterial.clone()` keeps the render state (sides, blending, transparency, depth write, queue) and the transmission values, so materials of `EXT_mesh_gpu_instancing` and `KHR_materials_variants` are drawn as the file says
+* **material:** anisotropy above a roughness of about 0.54 fades out instead of turning the highlight sideways
+* **post:** `ColorGradingPost` added before `startRenderView` runs after the tone curve, as it does when added later; a LUT made with `setLUTFromFunction` is released when replaced; `MotionBlurPost` releases its target
+* **component:** `LODGroup` shows one level after its object was hidden and shown again, and none while hidden; a mesh collider without a mesh of its own follows the renderer's geometry when that is replaced
+* **pick:** `Raycaster` skips the `EarthAtmRenderer` shell like the sky; meshes scaled down below 0.0002 are hit where they are
+* **texture:** `BitmapTextureCube.images` accepts canvases and bitmaps as declared (they were ignored); small images loaded from a blob with `flipY` are flipped once, not twice
+* **atmosphere:** the transmittance and multiple scattering tables are written the way they are read (they were upside down: ground-level samples got the values of the top of the atmosphere); the sky-view table takes the eye height in metres; destroying the sky and resizing no longer throws; with `useAsEnvMap = false`, `scene.envMap = texture` leaves the dome alone
+* **fluid:** `FluidPass` releases its targets and buffers when the pass is destroyed
+* **types:** `EngineSettingInit` no longer expands into the members of `Color` and texture classes (the API page of `Engine3D` was 16 MB)
+* **gltf:** `GLTFParser.materialDefaults`: what a material gets for `metallicFactor` and `roughnessFactor` when the file leaves them out. The default keeps the engine's values (roughness 0.5; a non-metal without a `pbrMetallicRoughness` block), so models look as before; set it to `{ metallicFactor: 1, roughnessFactor: 1 }` for glTF 2.0's. A primitive without a material gets an opaque default material (it was alpha-masked, which made it transparent and blended), one per file; a mesh of a single triangle is loaded
+* **loader:** a texture that cannot be fetched or decoded rejects its promise (`BitmapTexture2D.load`, `res.loadTexture`; it never settled) and is not kept in the texture pool; `loadTxt` sends the `headers` of its loader functions
+* **input:** pointer positions follow a canvas that moved on the page (scrolling, layout): the canvas's place is read at every event, not once at start
+* **graphic:** `@orillusion/graphic` has an `exports` map
 * **shader:** a `QuadShader` / `ViewQuad` created without shader names works; the GLSL converter handles `break` and `discard`
 * **post:** effects added before `startRenderView` no longer throw
 
@@ -42,7 +68,7 @@
 
 * **build:** the package's `module` entry is `dist/es/index.js`. For applications bundled from it:
   * shaders written in GLSL need one call of `ShaderConverter.enable()` at start-up
-  * `setting.render.useOIT` has to be set in `Engine3D.init`; to switch it on later, `await OptionalPasses.load('useOIT')` before `startRenderView`
+  * `setting.render.useOIT` and `setting.render.gpuCull` have to be set in `Engine3D.init`; to switch one on later, `await OptionalPasses.load('useOIT')` (or `'gpuCull'`) before `startRenderView`
   * the water, fluid, decal and GI passes are only present when the application uses `WaterRenderer`, `FluidRenderer`, `DecalComponent`, `GlobalIlluminationComponent`
 
   The single-file bundles (`dist/orillusion.es.js`, `dist/orillusion.umd.js`) behave as before.
