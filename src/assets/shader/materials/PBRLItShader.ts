@@ -94,6 +94,11 @@ export let PBRLItShader: string = /*wgsl*/ `
             ORI_ShadingInput.BaseColor *= vec4f(materialUniform.baseColor.rgba)  ;
         #endif
 
+        #if USE_VERTEX_COLOR
+            // Per-vertex colour (glTF COLOR_0): linear RGBA, multiplied into the base colour.
+            ORI_ShadingInput.BaseColor *= ORI_VertexVarying.vColor ;
+        #endif
+
         let roughnessMapOffsetSize = materialUniform.roughnessMapOffsetSize;
         var uv4 = transformUV(ORI_VertexVarying.fragUV0,roughnessMapOffsetSize); 
         var maskTex = textureSample(maskMap, maskMapSampler, uv4 );

@@ -226,6 +226,8 @@ export class GeometryVertexBuffer {
                     data: new Float32Array(attributeInfo.size * this.vertexCount),
                     filled: true
                 }
+                // a mesh without vertex colours is white, not black, to a shader that multiplies by them
+                if (attributeInfo.name === 'color') (vertexInfo.data as Float32Array).fill(1);
                 vertexDataInfos.set(attributeInfo.name, vertexInfo);
             }
 
@@ -285,11 +287,10 @@ export class GeometryVertexBuffer {
                 this._composeStride += size;
             }
             if (!vertexDataInfos.get(attributeInfo.name)) {
-                vertexDataInfos.set(attributeInfo.name, {
-                    attribute: attributeInfo.name,
-                    data: new Float32Array(size * this.vertexCount),
-                    filled: true
-                });
+                const data = new Float32Array(size * this.vertexCount);
+                // a mesh without vertex colours is white, not black, to a shader that multiplies by them
+                if (attributeInfo.name === 'color') data.fill(1);
+                vertexDataInfos.set(attributeInfo.name, { attribute: attributeInfo.name, data, filled: true });
             }
         }
 
@@ -369,6 +370,8 @@ export class GeometryVertexBuffer {
                     data: new Float32Array(attributeInfo.size * this.vertexCount),
                     filled: true
                 }
+                // a mesh without vertex colours is white, not black, to a shader that multiplies by them
+                if (attributeInfo.name === 'color') (vertexInfo.data as Float32Array).fill(1);
                 vertexDataInfos.set(attributeInfo.name, vertexInfo);
             }
             if (vertexInfo.data) {

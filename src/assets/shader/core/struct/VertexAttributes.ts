@@ -9,6 +9,10 @@ export let VertexAttributes: string = /*wgsl*/ `
         @location(auto) uv: vec2<f32>,
         @location(auto) TEXCOORD_1: vec2<f32>,
 
+        #if USE_VERTEX_COLOR
+            @location(auto) color: vec4<f32>,
+        #endif
+
         #if USE_TANGENT
             @location(auto) TANGENT: vec4<f32>,
         #endif

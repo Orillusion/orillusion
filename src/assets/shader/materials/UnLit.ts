@@ -55,6 +55,10 @@ export let UnLit: string = /*wgsl*/ `
             ORI_ShadingInput.BaseColor = color * materialUniform.baseColor ;
         #endif
 
+        #if USE_VERTEX_COLOR
+            ORI_ShadingInput.BaseColor *= ORI_VertexVarying.vColor ;
+        #endif
+
         #if USE_ALPHAHASH
             // Stochastic alpha test (Wyman 2017): see PBRLitShader for
             // the full rationale. Lives in the opaque pipeline because

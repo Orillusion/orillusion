@@ -1330,7 +1330,10 @@ export class RenderShaderPass extends ShaderPassBase {
 
         let useTangent = geometry.hasAttribute(VertexAttributeName.TANGENT);
 
-        let useVertexColor = geometry.hasAttribute(VertexAttributeName.color);
+        // Asked for by the material (Material.vertexColors sets VERTEX_COLORS). A geometry
+        // without the attribute gets white in its place, so the switch does not depend on
+        // which geometry the pass was compiled for.
+        let useVertexColor = !!this.defineValue[`VERTEX_COLORS`];
 
         let useGI = this.shaderState.acceptGI;
 
@@ -1355,7 +1358,7 @@ export class RenderShaderPass extends ShaderPassBase {
         // this.defineValue[`USE_CASTSHADOW`] = this.shaderState.castShadow;
         this.defineValue[`USE_SHADOWMAPING`] = this.shaderState.acceptShadow;
         this.defineValue[`USE_LIGHT`] = useLight;
-        this.defineValue[`USE_VERTXCOLOR`] = useVertexColor;
+        this.defineValue[`USE_VERTEX_COLOR`] = useVertexColor;
 
         const setting = this._boundCtx!.engine!.setting;
         if (setting.pick.mode == `pixel`) {

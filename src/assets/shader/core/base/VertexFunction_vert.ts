@@ -90,6 +90,12 @@ export let VertexFunction_vert: string = /*wgsl*/ `
 
     ORI_VertexOut.varying_UV1 = vertex.TEXCOORD_1.xy;
 
+    #if USE_VERTEX_COLOR
+        ORI_VertexOut.varying_Color = vertex.color;
+    #else
+        ORI_VertexOut.varying_Color = vec4<f32>(1.0);
+    #endif
+
     ORI_VertexOut.varying_ViewPos = viewPosition ;
     ORI_VertexOut.varying_Clip = clipPosition ;
     ORI_VertexOut.varying_WPos = worldPos ;

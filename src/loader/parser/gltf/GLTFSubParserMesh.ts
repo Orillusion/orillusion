@@ -112,10 +112,10 @@ export class GLTFSubParserMesh {
                             attribName = VertexAttributeName.weights1;
                             break;
 
-                        // case 'COLOR_0':
-                        //   attribName = VertexAttributeName.color;
-                        //   vertexColor = accessor.numComponents;
-                        //   break;
+                        case 'COLOR_0':
+                            attribName = VertexAttributeName.color;
+                            GLTFSubParserMesh.colorToRGBA(accessor);
+                            break;
 
                         default:
                             attribName = attribute;
@@ -214,5 +214,26 @@ export class GLTFSubParserMesh {
 
     private errorMiss(e, info?) {
         throw new Error(e + info);
+    }
+
+    /**
+     * COLOR_0 as the engine's `color` attribute: four floats per vertex. The file may hold
+     * RGB or RGBA, as floats or as normalized unsigned bytes or shorts.
+     */
+    public static colorToRGBA(accessor: { data: any; normalize?: boolean; numComponents?: number }): void {
+        const src = accessor?.data;
+        if (!src) return;
+        const components = accessor.numComponents === 3 ? 3 : 4;
+        if (components === 4 && src instanceof Float32Array) return;
+        const scale = src instanceof Uint8Array ? 1 / 255 : src instanceof Uint16Array ? 1 / 65535 : 1;
+        const count = Math.floor(src.length / components);
+        const dst = new Float32Array(count * 4);
+        for (let v = 0; v < count; v++) {
+            for (let c = 0; c < 3; c++) dst[v * 4 + c] = src[v * components + c] * scale;
+            dst[v * 4 + 3] = components === 4 ? src[v * components + 3] * scale : 1;
+        }
+        accessor.data = dst;
+        accessor.numComponents = 4;
+        accessor.normalize = false;
     }
 }

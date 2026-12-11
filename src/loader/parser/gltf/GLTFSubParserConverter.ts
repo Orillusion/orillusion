@@ -211,6 +211,18 @@ export class GLTFSubParserConverter {
             let mat: Material = this.getOrCreateMaterial(primitive.material);
 
             const { attribArrays, modelName, drawMode } = primitive;
+            // COLOR_0 multiplies the base colour. The material may be shared with primitives
+            // that have no colours, so the ones that do get a copy of their own.
+            if (attribArrays[VertexAttributeName.color]) {
+                const key = `matkey_${primitive.material?.name}#vertexColors`;
+                let coloured: Material = this.gltf.resources[key];
+                if (!coloured) {
+                    coloured = this.gltf.resources[key] = mat.clone();
+                    coloured.name = mat.name;
+                    coloured.vertexColors = true;
+                }
+                mat = coloured;
+            }
             let geometry: GeometryBase;
 
             //todo need add position draw mode support

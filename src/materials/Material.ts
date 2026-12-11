@@ -532,6 +532,22 @@ export class Material {
         shader.setDefine('USE_SLOT_FRAGMENT', fragment);
     }
 
+    /**
+     * Multiply the base colour by the geometry's per-vertex colour (the `color` attribute,
+     * four floats per vertex, linear RGBA). Off by default; the glTF loader switches it on
+     * for primitives with `COLOR_0`. A geometry without the attribute is drawn as if it
+     * were off. `LitMaterial` and `UnLitMaterial` honour it, and so does any shader that
+     * includes `Common_vert` and reads `ORI_VertexVarying.vColor` under `#if USE_VERTEX_COLOR`
+     * (set the define `VERTEX_COLORS` on such a shader).
+     */
+    public get vertexColors(): boolean {
+        return !!(this._shader.getDefaultColorShader() as any)?.defineValue?.['VERTEX_COLORS'];
+    }
+
+    public set vertexColors(value: boolean) {
+        this._shader.setDefine('VERTEX_COLORS', !!value);
+    }
+
     private readonly _slotParams: Vector4[] = [new Vector4(), new Vector4(), new Vector4(), new Vector4()];
 
     /**
