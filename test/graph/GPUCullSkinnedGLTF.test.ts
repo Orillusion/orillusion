@@ -74,7 +74,7 @@ async function instancesDrawn(run: Run): Promise<number> {
 }
 
 /** The pose bound has to hold every vertex as the GPU draws it (from the CPU deformer). */
-function checkBound(renderer: SkinnedMeshRenderer2, what: string): void {
+function checkBound(renderer: SkinnedMeshRenderer2, what: string, tight: boolean = false): void {
     const box = renderer.computePoseBound(new BoundingBox());
     if (!box) throw new Error(`${what}: no pose bound`);
     const deformed = MeshDeformer.deform(renderer);
@@ -88,6 +88,8 @@ function checkBound(renderer: SkinnedMeshRenderer2, what: string): void {
     const lo = [box.min.x, box.min.y, box.min.z], hi = [box.max.x, box.max.y, box.max.z];
     for (let k = 0; k < 3; k++) {
         if (min[k] < lo[k] - 1e-3 || max[k] > hi[k] + 1e-3) throw new Error(`${what}: axis ${k} drawn ${min[k].toFixed(3)}..${max[k].toFixed(3)}, bound ${lo[k].toFixed(3)}..${hi[k].toFixed(3)}`);
+        // Not a sphere around every joint: close to what is drawn, on every axis.
+        if (tight && hi[k] - lo[k] > (max[k] - min[k]) * 1.5 + 0.2) throw new Error(`${what}: axis ${k} drawn ${min[k].toFixed(3)}..${max[k].toFixed(3)}, bound as loose as ${lo[k].toFixed(3)}..${hi[k].toFixed(3)}`);
     }
 }
 
@@ -141,12 +143,45 @@ await test('while the clip plays the bound holds the mesh in every frame, and it
     expect(await instancesDrawn(on)).tobe(1);
 })
 
+await test('without morphing the bound is close to the mesh, bent or straight', async () => {
+    on.animator.playAnim(demo.clipName, 0, 0);
+    for (const time of [0, 0.5, 1]) {
+        pose(on, 12, time, 0);
+        await settle(on.engine, 3);
+        checkBound(on.renderer, `clip held at ${time}`, true);
+    }
+})
+
 await test('carried out of view it is culled again, and nothing raised a GPU error', async () => {
     on.animator.getJointObject(demo.joints[0])!.x = -30;
     await settle(on.engine, 6);
     expect(await instancesDrawn(on)).tobe(0);
     if (on.errors.length) throw new Error(`${on.errors.length} GPU errors, first: ${on.errors[0]}`);
     on.engine.dispose();
+})
+
+await test('it renders on a device with eight storage buffers per stage, the least WebGPU promises', async () => {
+    // The device is asked for what the adapter offers; ask for the minimum instead.
+    const requestDevice = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = function (descriptor?: GPUDeviceDescriptor) {
+        return requestDevice.call(this, { ...descriptor, requiredLimits: { ...descriptor?.requiredLimits, maxStorageBuffersPerShaderStage: 8 } });
+    };
+    let run: Run;
+    try {
+        run = await build(false);
+    } finally {
+        GPUAdapter.prototype.requestDevice = requestDevice;
+    }
+    try {
+        expect(run.engine.context3D.device.limits.maxStorageBuffersPerShaderStage).tobe(8);
+        pose(run, ...POSES[2]);
+        const shot = await run.shot();
+        if (run.errors.length) throw new Error(`GPU error: ${run.errors[0]}`);
+        const d = compareGrids(plain[2], shot);
+        if (d.max > 0.02) throw new Error(`differs from the picture on this machine's own limits: max ${d.max.toFixed(4)} at ${d.worstCell}`);
+    } finally {
+        run.engine.dispose();
+    }
 })
 
 setTimeout(end, 500)

@@ -272,23 +272,30 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
 
     /** Reach of each skin joint: the largest distance, in the joint's own space, of a vertex it moves. */
     private _jointReach: Float32Array | null = null;
+    /** The box, in each joint's own space, of the vertices it moves: min xyz, max xyz. */
+    private _jointBox: Float32Array | null = null;
     private _jointStretch: Float32Array | null = null;
     private _jointReachGeometry: GeometryBase | null = null;
     private _jointObjects: (Object3D | null)[] | null = null;
     private _jointObjectsOf: AnimatorComponent | null = null;
+    private _jointObjectsPose: unknown = undefined;
+    private _jointReachInverse: unknown = undefined;
     private readonly _poseMin: Vector3 = new Vector3();
     private readonly _poseMax: Vector3 = new Vector3();
 
     /**
-     * How far each joint can carry a vertex from itself. A vertex bound to a joint keeps
-     * its place in that joint's space, so the sphere of this radius around the joint,
-     * under the joint's world matrix, holds every vertex the joint has any weight on.
+     * Where each joint holds its vertices. A vertex bound to a joint keeps its place in
+     * that joint's space, so the box of those places, under the joint's world matrix, holds
+     * what the joint contributes to every vertex it has any weight on; a skinned vertex is
+     * a weighted mean of such contributions and lies within the boxes of its joints.
      */
     private _computeJointReach(): Float32Array | null {
         const geometry = this._geometry, inverse = this.mInverseBindMatrixData;
         const positions = geometry?.getAttribute(VertexAttributeName.position)?.data as Float32Array;
         if (!positions || !inverse?.length) return null;
         const reach = new Float32Array(inverse.length);
+        const box = this._jointBox = new Float32Array(inverse.length * 6);
+        for (let j = 0; j < inverse.length; j++) { box.fill(Infinity, j * 6, j * 6 + 3); box.fill(-Infinity, j * 6 + 3, j * 6 + 6); }
         // What a morph target adds to a vertex is in the mesh's space; a joint sees it
         // through its inverse bind matrix, no longer than this factor makes it.
         const stretch = this._jointStretch = new Float32Array(inverse.length);
@@ -315,7 +322,15 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
                     const ly = m[1] * x + m[5] * y + m[9] * z + m[13];
                     const lz = m[2] * x + m[6] * y + m[10] * z + m[14];
                     const d = Math.sqrt(lx * lx + ly * ly + lz * lz);
-                    if (d > reach[j]) reach[j] = d;
+                    // Above zero for every joint that has a vertex, one at the joint itself included.
+                    if (d > reach[j] || reach[j] === 0) reach[j] = Math.max(d, 1e-12);
+                    const b = j * 6;
+                    if (lx < box[b]) box[b] = lx;
+                    if (ly < box[b + 1]) box[b + 1] = ly;
+                    if (lz < box[b + 2]) box[b + 2] = lz;
+                    if (lx > box[b + 3]) box[b + 3] = lx;
+                    if (ly > box[b + 4]) box[b + 4] = ly;
+                    if (lz > box[b + 5]) box[b + 5] = lz;
                 }
             }
         }
@@ -323,24 +338,30 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
     }
 
     /**
-     * The box, in world space, that holds the mesh in its current pose: the spheres its
-     * joints can reach, grown by what the morph targets add at their current influences.
-     * Null while the skin has no animator. The box is a bound, not a fit: it is as loose
-     * as the joints' reach.
+     * The box, in world space, that holds the mesh in its current pose: the boxes of the
+     * vertices each joint moves, carried along by the joints and grown by what the morph
+     * targets add at their current influences. Null while the skin has no animator. The
+     * box is a bound, not a fit: a vertex shared by two joints is counted at both.
      */
     public computePoseBound(target: BoundingBox = new BoundingBox()): BoundingBox | null {
         const animator = this.mSkeletonAnimation;
         if (!animator || !this._geometry || !this.skinJointsName) return null;
-        if (this._jointReachGeometry !== this._geometry) {
+        if (this._jointReachGeometry !== this._geometry || this._jointReachInverse !== this.mInverseBindMatrixData) {
             this._jointReachGeometry = this._geometry;
+            this._jointReachInverse = this.mInverseBindMatrixData;
             this._jointReach = this._computeJointReach();
             this._jointObjects = null;
         }
         const reach = this._jointReach;
         if (!reach) return null;
-        if (!this._jointObjects || this._jointObjectsOf !== animator) {
+        // An animator makes new joint objects when it is given another avatar.
+        const pose = (animator as any).skeltonPoseObject3D;
+        if (!this._jointObjects || this._jointObjectsOf !== animator || this._jointObjectsPose !== pose) {
             this._jointObjectsOf = animator;
+            this._jointObjectsPose = pose;
             this._jointObjects = this.skinJointsName.map(name => animator.getJointObject(name));
+            // Joints that are not there yet are looked for again.
+            if (this._jointObjects.some((joint, j) => !joint && reach[j] > 0)) this._jointObjectsPose = undefined;
         }
         const morph = this.morphData?.enable ? this.morphData.maxDisplacement(this._geometry) : 0;
         const stretch = this._jointStretch;
@@ -351,14 +372,27 @@ export class SkinnedMeshRenderer2 extends MeshRenderer {
             // A joint the animator does not know: nothing can be said about its vertices.
             if (!joint) return null;
             const m = joint.transform.worldMatrix.rawData;
-            const scale = Math.sqrt(Math.max(m[0] * m[0] + m[1] * m[1] + m[2] * m[2], m[4] * m[4] + m[5] * m[5] + m[6] * m[6], m[8] * m[8] + m[9] * m[9] + m[10] * m[10]));
-            const r = (reach[j] + morph * stretch[j]) * scale;
-            if (m[12] - r < min.x) min.x = m[12] - r;
-            if (m[13] - r < min.y) min.y = m[13] - r;
-            if (m[14] - r < min.z) min.z = m[14] - r;
-            if (m[12] + r > max.x) max.x = m[12] + r;
-            if (m[13] + r > max.y) max.y = m[13] + r;
-            if (m[14] + r > max.z) max.z = m[14] + r;
+            // The most the matrix stretches a vector: its longest column, plus what the
+            // columns share when a scaled parent of a rotated joint leaves them askew.
+            const d01 = Math.abs(m[0] * m[4] + m[1] * m[5] + m[2] * m[6]), d02 = Math.abs(m[0] * m[8] + m[1] * m[9] + m[2] * m[10]), d12 = Math.abs(m[4] * m[8] + m[5] * m[9] + m[6] * m[10]);
+            const scale = Math.sqrt(Math.max(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + d01 + d02, m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + d01 + d12, m[8] * m[8] + m[9] * m[9] + m[10] * m[10] + d02 + d12));
+            // The joint's box under its world matrix: the centre goes where the matrix
+            // puts it, the half extents through the matrix's absolute values.
+            const o = j * 6, box = this._jointBox!;
+            const cx = (box[o] + box[o + 3]) / 2, cy = (box[o + 1] + box[o + 4]) / 2, cz = (box[o + 2] + box[o + 5]) / 2;
+            const ex = (box[o + 3] - box[o]) / 2, ey = (box[o + 4] - box[o + 1]) / 2, ez = (box[o + 5] - box[o + 2]) / 2;
+            const wx = m[0] * cx + m[4] * cy + m[8] * cz + m[12], wy = m[1] * cx + m[5] * cy + m[9] * cz + m[13], wz = m[2] * cx + m[6] * cy + m[10] * cz + m[14];
+            // What a morph target adds can point anywhere: a margin on every side.
+            const r = morph * stretch[j] * scale;
+            const hx = Math.abs(m[0]) * ex + Math.abs(m[4]) * ey + Math.abs(m[8]) * ez + r;
+            const hy = Math.abs(m[1]) * ex + Math.abs(m[5]) * ey + Math.abs(m[9]) * ez + r;
+            const hz = Math.abs(m[2]) * ex + Math.abs(m[6]) * ey + Math.abs(m[10]) * ez + r;
+            if (wx - hx < min.x) min.x = wx - hx;
+            if (wy - hy < min.y) min.y = wy - hy;
+            if (wz - hz < min.z) min.z = wz - hz;
+            if (wx + hx > max.x) max.x = wx + hx;
+            if (wy + hy > max.y) max.y = wy + hy;
+            if (wz + hz > max.z) max.z = wz + hz;
         }
         if (!(min.x <= max.x) || !Number.isFinite(min.x + min.y + min.z + max.x + max.y + max.z)) return null;
         return target.setFromMinMax(min, max);

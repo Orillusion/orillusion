@@ -10,6 +10,8 @@ const engine = await Engine3D.init({
 
 Set it before `startRenderView`: the passes are chosen when the view starts.
 
+The cull system is fetched when the setting is on: set it in `Engine3D.init` as above, or `await OptionalPasses.load('gpuCull')` before `startRenderView` when it is switched on later.
+
 ## What to expect
 
 Measured on an Apple M-series GPU, camera in the middle of a field of objects, about a tenth of them in view (16.6 ms is the display's limit):
@@ -37,8 +39,8 @@ A single mesh opts out with `renderer.gpuCull = false`.
 
 * `MeshRenderer` meshes, in the depth prepass, the colour pass, the transparent passes and the shadow passes. Shadow maps, point light shadow faces, reflection probe faces and scene captures are culled for their own cameras.
 * The instances of an `InstanceDrawComponent` group (including glTF `EXT_mesh_gpu_instancing`), one by one, for every camera that draws them: the view camera, the shadow cameras of directional, spot and point lights, reflection probe faces and scene captures. 40 000 instanced spheres with about a tenth in view went from about 93 ms to 26 ms per frame, and with cascaded shadows from about 101 ms to 33 ms. A group keeps room for 16 cameras per frame (`InstanceDrawComponent.CULL_CAMERAS`, four bytes per instance each; set it before the groups are created); cameras beyond that draw every instance.
-* Skinned meshes (`SkinnedMeshRenderer2`), by a box that follows the pose: the spheres its joints can reach. It is a loose bound, so a character is culled a little later than a tight box would allow.
-* Meshes with morph targets, skinned or not, by their box grown by as much as the current influences can move a vertex.
+* Skinned meshes (`SkinnedMeshRenderer2`), by a box that follows the pose: each joint carries the box of the vertices it moves. It is close to the mesh but not exact, since a vertex between two joints is counted at both.
+* Meshes with morph targets, by their box moved and grown by what the current influences add on each axis. A mesh that is skinned as well gets a margin on every side.
 * Not culled on the GPU: sprites, water and other renderers of their own. They are drawn as before.
 
 ## Status

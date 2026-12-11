@@ -58,11 +58,12 @@ export class MeshRenderer extends RenderNode {
             this._setCullWorldBound(null);
             return;
         }
-        const reach = morph.maxDisplacement(geometry);
+        const lo = MeshRenderer._morphMin, hi = MeshRenderer._morphMax;
+        morph.displacementBounds(geometry, lo, hi);
         const base = geometry.bounds, local = MeshRenderer._localBound;
         local.setFromMinMax(
-            MeshRenderer._localMin.set(base.min.x - reach, base.min.y - reach, base.min.z - reach),
-            MeshRenderer._localMax.set(base.max.x + reach, base.max.y + reach, base.max.z + reach));
+            MeshRenderer._localMin.set(base.min.x + lo.x, base.min.y + lo.y, base.min.z + lo.z),
+            MeshRenderer._localMax.set(base.max.x + hi.x, base.max.y + hi.y, base.max.z + hi.z));
         const box = BoundUtil.transformBound(this.transform.worldMatrix, local, this._morphBound ??= new BoundingBox());
         const kept = this._cullWorldBound;
         if (kept && kept.min.equals(box.min) && kept.max.equals(box.max)) return;
@@ -73,6 +74,8 @@ export class MeshRenderer extends RenderNode {
 
     private static readonly _localBound: BoundingBox = new BoundingBox();
     private static readonly _localMin: Vector3 = new Vector3();
+    private static readonly _morphMin: Vector3 = new Vector3();
+    private static readonly _morphMax: Vector3 = new Vector3();
     private static readonly _localMax: Vector3 = new Vector3();
 
     public onDisable(): void {

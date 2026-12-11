@@ -6,6 +6,7 @@ import { RenderShaderPass } from '../../../gfx/graphics/webGpu/shader/RenderShad
 import { GeometryBase } from '../../../core/geometry/GeometryBase';
 import { VertexAttributeData } from '../../../core/geometry/VertexAttributeData';
 import { View3D } from '../../../core/View3D';
+import type { Vector3 } from '../../../math/Vector3';
 
 type MorphTargetCollectData = {
     mtCount: number;
@@ -103,6 +104,7 @@ export class MorphTargetData {
 
         this._isInfluenceDirty = true;
         this._targetReach = null;
+        this._targetSpan = null;
         this._morphTargetCount = this._collectMorphTargetData.mtCount;
         this._totalVertexCount = this._collectMorphTargetData.vCount;
         this._morphInfluenceArray.fill(0);
@@ -178,6 +180,54 @@ export class MorphTargetData {
         let sum = 0;
         for (let t = 0; t < count; t++) sum += Math.abs(this._morphInfluenceArray[t]) * reach[t];
         return sum;
+    }
+
+    /** Per target and axis: the least and the most it adds to a vertex at influence 1 (min xyz, max xyz). */
+    private _targetSpan: Float32Array | null = null;
+
+    /**
+     * The box of what the current influences add to the vertices of `geometry`: no vertex
+     * moves by less than `min` or by more than `max` on any axis. Unlike
+     * {@link maxDisplacement} it knows the direction: a target that only widens a mesh
+     * does not make it taller.
+     */
+    public displacementBounds(geometry: GeometryBase, min: Vector3, max: Vector3): void {
+        const data = this._collectMorphTargetData, count = this._morphTargetCount;
+        min.set(0, 0, 0); max.set(0, 0, 0);
+        if (!data || !count) return;
+        if (!this.morphTargetsRelative) {
+            // An absolute target replaces the base position: only how far is known.
+            const reach = this.maxDisplacement(geometry);
+            min.set(-reach, -reach, -reach); max.set(reach, reach, reach);
+            return;
+        }
+        let span = this._targetSpan;
+        if (!span) {
+            span = this._targetSpan = new Float32Array(count * 6);
+            const positions = data.mergedPos, vertices = data.vCount;
+            for (let t = 0; t < count; t++) {
+                const s = t * 6;
+                // Zero is in every span: a vertex the target leaves alone stays.
+                for (let v = 0, o = t * vertices * 3; v < vertices; v++, o += 3) {
+                    for (let k = 0; k < 3; k++) {
+                        const d = positions[o + k];
+                        if (d < span[s + k]) span[s + k] = d;
+                        if (d > span[s + 3 + k]) span[s + 3 + k] = d;
+                    }
+                }
+            }
+        }
+        const lo = [0, 0, 0], hi = [0, 0, 0];
+        for (let t = 0; t < count; t++) {
+            const w = this._morphInfluenceArray[t];
+            if (w === 0) continue;
+            for (let k = 0; k < 3; k++) {
+                const a = w * span[t * 6 + k], b = w * span[t * 6 + 3 + k];
+                lo[k] += Math.min(a, b);
+                hi[k] += Math.max(a, b);
+            }
+        }
+        min.set(lo[0], lo[1], lo[2]); max.set(hi[0], hi[1], hi[2]);
     }
 
     /** Set the influence weight of the morph target at `index`. */

@@ -57,8 +57,6 @@ export class RenderNode extends ComponentBase {
     public _cullWorldBound: BoundingBox | null = null;
     /** @internal */
     public _cullWorldBoundVersion: number = 0;
-    /** Set once a GPU cull system exists: nodes that keep a box for it only do so then. @internal */
-    public static _cullBoundsWanted: boolean = false;
     /**
      * Enabled nodes that keep {@link _cullWorldBound} themselves (skinned and morphed meshes).
      * A GPU cull system asks each for its box before it looks at the frame's lists.
