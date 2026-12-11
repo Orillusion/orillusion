@@ -161,6 +161,22 @@ export class InputSystem extends CEventDispatcher {
         this._windowsEvent3d = new CEvent();
     }
 
+    /**
+     * Where the canvas is in the window now: it moves when the page scrolls or its layout
+     * changes, and pointer positions are relative to it. Refreshes `canvasX` / `canvasY`
+     * and returns the former. A canvas in a worker has no place of its own: the positions
+     * forwarded to it are relative already.
+     */
+    private _canvasLeft(): number {
+        const dom: any = this.canvas;
+        if (dom && typeof dom.getBoundingClientRect === 'function') {
+            const rect = dom.getBoundingClientRect();
+            this.canvasX = rect.left;
+            this.canvasY = rect.top;
+        }
+        return this.canvasX;
+    }
+
     private _handlers: { [type: string]: (event: any) => void } = {};
 
     /** The event types {@link forward} takes. */
@@ -288,7 +304,7 @@ export class InputSystem extends CEventDispatcher {
         this.mouseLastX = this.mouseX;
         this.mouseLastY = this.mouseY;
 
-        this.mouseX = e.clientX - this.canvasX; /*- Input.canvas.x + Input.canvas.offsetX*/
+        this.mouseX = e.clientX - this._canvasLeft(); /*- Input.canvas.x + Input.canvas.offsetX*/
         this.mouseY = e.clientY - this.canvasY; /*- Input.canvas.y + Input.canvas.offsetY*/
 
         this.mouseOffsetX = e.movementX;
@@ -337,7 +353,7 @@ export class InputSystem extends CEventDispatcher {
     private rightClick(e: MouseEvent) {
         this._pointerEvent3D.reset();
         this._pointerEvent3D.mouseCode = e.button;
-        this._pointerEvent3D.mouseX = e.clientX - this.canvasX;
+        this._pointerEvent3D.mouseX = e.clientX - this._canvasLeft();
         this._pointerEvent3D.mouseY = e.clientY - this.canvasY;
         // this._pointerEvent3D.target = this;
         this._pointerEvent3D.type = PointerEvent3D.POINTER_RIGHT_CLICK;
@@ -351,7 +367,7 @@ export class InputSystem extends CEventDispatcher {
     private mouseClick(e: MouseEvent) {
         this._pointerEvent3D.reset();
         this._pointerEvent3D.mouseCode = e.button;
-        this._pointerEvent3D.mouseX = e.clientX - this.canvasX;
+        this._pointerEvent3D.mouseX = e.clientX - this._canvasLeft();
         this._pointerEvent3D.mouseY = e.clientY - this.canvasY;
         this._pointerEvent3D.type = PointerEvent3D.POINTER_CLICK;
         this._pointerEvent3D.ctrlKey = e.ctrlKey;
@@ -370,7 +386,7 @@ export class InputSystem extends CEventDispatcher {
         this.mouseLastX = this.mouseX;
         this.mouseLastY = this.mouseY;
 
-        this.mouseX = e.clientX - this.canvasX; /*- Input.canvas.x + Input.canvas.offsetX*/
+        this.mouseX = e.clientX - this._canvasLeft(); /*- Input.canvas.x + Input.canvas.offsetX*/
         this.mouseY = e.clientY - this.canvasY; /*- Input.canvas.y + Input.canvas.offsetY*/
 
         this.mouseOffsetX = this.mouseX - this.mouseLastX;
@@ -401,7 +417,7 @@ export class InputSystem extends CEventDispatcher {
         this.mouseLastX = this.mouseX;
         this.mouseLastY = this.mouseY;
 
-        this.mouseX = e.clientX - this.canvasX; /*- Input.canvas.x + Input.canvas.offsetX*/
+        this.mouseX = e.clientX - this._canvasLeft(); /*- Input.canvas.x + Input.canvas.offsetX*/
         this.mouseY = e.clientY - this.canvasY; /*- Input.canvas.y + Input.canvas.offsetY*/
 
         this.mouseOffsetX = this.mouseX - this.mouseLastX;
@@ -430,7 +446,7 @@ export class InputSystem extends CEventDispatcher {
         this.mouseLastX = this.mouseX;
         this.mouseLastY = this.mouseY;
 
-        this.mouseX = e.clientX - this.canvasX; /*- Input.canvas.x + Input.canvas.offsetX*/
+        this.mouseX = e.clientX - this._canvasLeft(); /*- Input.canvas.x + Input.canvas.offsetX*/
         this.mouseY = e.clientY - this.canvasY; /*- Input.canvas.y + Input.canvas.offsetY*/
 
         this.mouseOffsetX = this.mouseX - this.mouseLastX;
@@ -461,7 +477,7 @@ export class InputSystem extends CEventDispatcher {
         this.mouseLastX = this.mouseX;
         this.mouseLastY = this.mouseY;
 
-        this.mouseX = e.clientX - this.canvasX; /*- Input.canvas.x + Input.canvas.offsetX*/
+        this.mouseX = e.clientX - this._canvasLeft(); /*- Input.canvas.x + Input.canvas.offsetX*/
         this.mouseY = e.clientY - this.canvasY; /*- Input.canvas.y + Input.canvas.offsetY*/
 
         this.mouseOffsetX = this.mouseX - this.mouseLastX;
@@ -489,7 +505,7 @@ export class InputSystem extends CEventDispatcher {
         this.mouseLastX = this.mouseX;
         this.mouseLastY = this.mouseY;
 
-        this.mouseX = e.clientX - this.canvasX; /*- Input.canvas.x + Input.canvas.offsetX*/
+        this.mouseX = e.clientX - this._canvasLeft(); /*- Input.canvas.x + Input.canvas.offsetX*/
         this.mouseY = e.clientY - this.canvasY; /*- Input.canvas.y + Input.canvas.offsetY*/
 
         this.mouseOffsetX = this.mouseX - this.mouseLastX;
