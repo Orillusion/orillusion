@@ -64,6 +64,7 @@ export class Inspector {
     public selected: Object3D | null = null;
 
     private _timer: number;
+    private _profiled: boolean;
     private _tree: HTMLDivElement;
     private _object: HTMLDivElement;
     private _passes: HTMLDivElement;
@@ -83,8 +84,9 @@ export class Inspector {
         }
         this.element = document.createElement('div');
         this.element.className = 'ori-inspector';
-        // Keep clicks and keys in the panel away from the engine's camera controls.
-        for (const type of ['pointerdown', 'wheel', 'keydown', 'keyup']) this.element.addEventListener(type, e => e.stopPropagation());
+        // Keep clicks in the panel away from the engine's camera controls. Keys typed into
+        // its fields are left alone by the engine's input system itself.
+        for (const type of ['pointerdown', 'wheel']) this.element.addEventListener(type, e => e.stopPropagation());
         this._stats = this._section('Frame');
         this._tree = this._section('Scene');
         this._object = this._section('Object');
@@ -93,7 +95,9 @@ export class Inspector {
         toggle.innerHTML = '<span>GPU timings</span>';
         this._profile = document.createElement('input');
         this._profile.type = 'checkbox';
-        this._profile.checked = !!options.profile;
+        // An application that profiles on its own keeps doing so, with or without the panel.
+        this._profiled = GPUProfiler.of(this.engine.context3D).enabled;
+        this._profile.checked = options.profile ?? this._profiled;
         this._profile.onchange = () => { GPUProfiler.of(this.engine.context3D).enabled = this._profile.checked; };
         toggle.appendChild(this._profile);
         this._passes.parentElement!.insertBefore(toggle, this._passes);
@@ -138,6 +142,8 @@ export class Inspector {
 
     /** Bring the panel up to date with the scene. Runs on a timer; call it to force an update. */
     public refresh(): void {
+        // The engine was disposed under the panel: there is nothing left to show.
+        if (this.engine.disposed) return this.destroy();
         this._refreshStats();
         this._refreshTree();
         this._refreshObject();
@@ -200,7 +206,7 @@ export class Inspector {
 
     private _refreshObject(): void {
         const object = this.selected;
-        if (object && (object as any).isDestroyed) this.selected = null;
+        if (object && (object as any)._dispose) this.selected = null;
         const o = this.selected;
         const materials = o ? this._materials(o) : [];
         const key = o ? `${o.instanceID}:${Array.from(o.components.values()).map(c => c.constructor.name)}:${materials.map(m => m.instanceID)}` : '';
@@ -293,10 +299,10 @@ export class Inspector {
         this._passes.innerHTML = html;
     }
 
-    /** Remove the panel and stop the timer. GPU timings are switched off. */
+    /** Remove the panel and stop the timer. GPU timings go back to what they were before the panel. */
     public destroy(): void {
         window.clearInterval(this._timer);
-        GPUProfiler.of(this.engine.context3D).enabled = false;
+        if (!this.engine.disposed) GPUProfiler.of(this.engine.context3D).enabled = this._profiled;
         this.element.remove();
     }
 }

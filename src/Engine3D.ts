@@ -20,6 +20,7 @@ import { ShaderUtil } from './gfx/graphics/webGpu/shader/util/ShaderUtil';
 import { ComponentCollect } from './gfx/renderJob/collect/ComponentCollect';
 import { ShadowLightsCollect } from './gfx/renderJob/collect/ShadowLightsCollect';
 import { EntityCollect } from './gfx/renderJob/collect/EntityCollect';
+import { RenderNode } from './components/renderer/RenderNode';
 import { ProfilerUtil } from './util/ProfilerUtil';
 import { WasmMatrix } from './components/matrix/WasmMatrix';
 import { Matrix4 } from './math/Matrix4';
@@ -431,6 +432,11 @@ export class Engine3D {
     public get width(): number { return this.context3D.windowWidth; }
     public get height(): number { return this.context3D.windowHeight; }
 
+    /** True once {@link dispose} ran: the engine draws no more and its device is gone. */
+    public get disposed(): boolean {
+        return !Engine3D._instances.has(this);
+    }
+
     /**
      * Release this engine's GPU device, DOM canvas, ResizeObserver and
      * input listeners. Required for long-running apps that create/drop
@@ -450,6 +456,8 @@ export class Engine3D {
             ProfilerUtil.removeView(view);
             EntityCollect.instance.removeView(view);
             if (view.scene) {
+                // Skinned and morphed meshes wait in a static set for a cull system to ask them.
+                for (const node of RenderNode._cullBoundSources) if (node.transform?.scene3D === view.scene) RenderNode._cullBoundSources.delete(node);
                 EntityCollect.instance.removeScene(view.scene);
                 ShadowLightsCollect.removeScene(view.scene);
                 GlobalBindGroup.removeScene(view.scene);

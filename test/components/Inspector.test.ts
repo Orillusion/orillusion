@@ -1,5 +1,5 @@
 import { test, expect, end } from '../util'
-import { BoxGeometry, CameraUtil, Color, DirectLight, Engine3D, LitMaterial, MeshRenderer, Object3D, Scene3D, Vector3, View3D } from '@orillusion/core';
+import { BoxGeometry, CameraUtil, Color, DirectLight, Engine3D, GPUProfiler, KeyEvent, LitMaterial, MeshRenderer, Object3D, Scene3D, Vector3, View3D } from '@orillusion/core';
 import { Inspector } from '@orillusion/inspector';
 import { captureGrid, compareGrids, createVisualEngine, settle } from '../visual/VisualHarness';
 
@@ -130,5 +130,61 @@ await test('destroy removes the panel and switches the timings off', async () =>
     expect(!!engine.context3D.gpuProfiler?.enabled).tobe(false);
 })
 
-engine.dispose();
+await test('keys typed into a field of the panel are not keys for the scene', async () => {
+    const panel = new Inspector(engine, view, { interval: 50 });
+    try {
+        let downs = 0;
+        const count = () => downs++;
+        engine.inputSystem.addEventListener(KeyEvent.KEY_DOWN, count, null);
+        Array.from(panel.element.querySelectorAll<HTMLElement>('.row')).find(r => r.firstChild!.textContent === 'box')!.click();
+        const input = panel.element.querySelector<HTMLInputElement>('input[data-field="name"]')!;
+        const press = (target: EventTarget, keyCode: number) => {
+            for (const type of ['keydown', 'keyup']) target.dispatchEvent(new KeyboardEvent(type, { keyCode, bubbles: true } as any));
+        };
+        press(input, 87);
+        expect(downs).tobe(0);
+        press(document.body, 87);
+        expect(downs).tobe(1);
+        engine.inputSystem.removeEventListener(KeyEvent.KEY_DOWN, count, null);
+    } finally {
+        panel.destroy();
+    }
+})
+
+await test('an object that was destroyed leaves the panel', async () => {
+    const panel = new Inspector(engine, view, { interval: 50 });
+    try {
+        const doomed = new Object3D();
+        doomed.name = 'doomed';
+        scene.addChild(doomed);
+        panel.refresh();
+        Array.from(panel.element.querySelectorAll<HTMLElement>('.row')).find(r => r.firstChild!.textContent === 'doomed')!.click();
+        expect(panel.selected).tobe(doomed);
+        doomed.destroy();
+        panel.refresh();
+        expect(panel.selected).tobe(null);
+    } finally {
+        panel.destroy();
+    }
+})
+
+await test('an application that profiles keeps its profiler through the panel\'s life', async () => {
+    GPUProfiler.of(engine.context3D).enabled = true;
+    const panel = new Inspector(engine, view, { interval: 50 });
+    expect(engine.context3D.gpuProfiler!.enabled).tobe(true);
+    panel.destroy();
+    expect(engine.context3D.gpuProfiler!.enabled).tobe(true);
+    GPUProfiler.of(engine.context3D).enabled = false;
+})
+
+await test('disposing the engine takes the panel down', async () => {
+    const panel = new Inspector(engine, view, { interval: 30 });
+    expect(engine.disposed).tobe(false);
+    engine.dispose();
+    expect(engine.disposed).tobe(true);
+    await new Promise(r => setTimeout(r, 150));
+    expect(document.querySelector('.ori-inspector')).tobe(null);
+    void panel;
+})
+
 setTimeout(end, 500)

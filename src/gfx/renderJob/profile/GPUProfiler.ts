@@ -39,8 +39,8 @@ export interface GPUProfileEntry {
  * the timestamps (Chrome: to 0.1 ms) unless started with developer
  * features on, so short passes read 0 or 0.1.
  *
- * With several views on one engine the results are those of the view
- * drawn last.
+ * With several views on one engine a pass's times are averaged over the
+ * views that ran it.
  *
  * @group Profiling
  */
