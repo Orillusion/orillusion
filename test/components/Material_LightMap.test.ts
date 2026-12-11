@@ -1,5 +1,5 @@
 import { test, expect, end } from '../util'
-import { BoxGeometry, CameraUtil, Color, Engine3D, LitMaterial, MeshRenderer, Object3D, PlaneGeometry, Scene3D, Uint8ArrayTexture, Vector3, View3D, VertexAttributeName } from '@orillusion/core';
+import { BoxGeometry, CameraUtil, GeometryBase, Color, Engine3D, LitMaterial, MeshRenderer, Object3D, PlaneGeometry, Scene3D, Uint8ArrayTexture, Vector3, View3D, VertexAttributeName } from '@orillusion/core';
 import { Baseline, captureGrid, createVisualEngine, settle } from '../visual/VisualHarness';
 
 // LitMaterial.lightMap: baked light on the second UV set, added to the ambient diffuse light.
@@ -81,6 +81,49 @@ await test('intensity scales it; null removes it', async () => {
     const c = cell(await shot(), 3);
     noErrors();
     if (Math.max(...c) > 0.05) throw new Error(`expected dark again, got ${c.map(v => v.toFixed(3))}`);
+})
+
+await test('a clone keeps the light map and its intensity', async () => {
+    material.lightMapIntensity = 1;
+    material.lightMap = texture;
+    const original = await shot();
+    material.lightMapIntensity = 0.3;
+    const dimmed = await shot();
+    const clone = material.clone() as LitMaterial;
+    expect(clone.lightMap).tobe(texture);
+    expect(clone.lightMapIntensity).tobe(0.3);
+    renderer.material = clone;
+    const cloned = await shot();
+    noErrors();
+    for (const x of [2, 13]) {
+        const a = cell(dimmed, x), b = cell(cloned, x);
+        for (let c = 0; c < 3; c++) if (Math.abs(a[c] - b[c]) > 0.02) throw new Error(`the clone looks different at ${x}: ${a.map(v => v.toFixed(3))} | ${b.map(v => v.toFixed(3))}`);
+    }
+    if (!(Math.max(...cell(cloned, 3)) < Math.max(...cell(original, 3)) * 0.7)) throw new Error('the clone lost the intensity');
+    renderer.material = material;
+    material.lightMapIntensity = 1;
+})
+
+await test('a mesh without a second UV set is mapped with its first', async () => {
+    // The same plane, without TEXCOORD_1.
+    const bare = new GeometryBase();
+    bare.setIndices(new Uint16Array([0, 2, 1, 1, 2, 3]));
+    bare.setAttribute(VertexAttributeName.position, new Float32Array([-6, 0, -3.375, 6, 0, -3.375, -6, 0, 3.375, 6, 0, 3.375]));
+    bare.setAttribute(VertexAttributeName.normal, new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]));
+    bare.setAttribute(VertexAttributeName.uv, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]));
+    bare.addSubGeometry({ indexStart: 0, indexCount: 6, vertexStart: 0, vertexCount: 0, firstStart: 0, index: 0, topology: 0 });
+    const single = new LitMaterial();
+    single.baseColor = new Color(1, 1, 1, 1); single.roughness = 1; single.metallic = 0;
+    single.lightMap = texture;
+    renderer.geometry = bare;
+    renderer.material = single;
+    const lit = await shot();
+    noErrors();
+    const a = cell(lit, 2), b = cell(lit, 13);
+    // Not one texel over the whole mesh: the halves differ.
+    if (!((a[0] > a[1] * 3 && b[1] > b[0] * 3) || (a[1] > a[0] * 3 && b[0] > b[1] * 3))) throw new Error(`expected a red and a green half, got ${a.map(v => v.toFixed(3))} | ${b.map(v => v.toFixed(3))}`);
+    renderer.geometry = geometry;
+    renderer.material = material;
 })
 
 engine.dispose();

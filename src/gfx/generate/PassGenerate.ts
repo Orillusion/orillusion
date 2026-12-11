@@ -97,6 +97,7 @@ export class PassGenerate {
                 // by the geometry's per-pass VertexState (canonical-by-name
                 // offsets), so the two passes no longer have to agree.
                 shadowPass.setDefine(`USE_TANGENT`, false);
+                this._copyVertexSlot(colorPass, shadowPass);
                 if (use_skeleton) {
                     shadowPass.setDefine(`USE_SKELETON`, use_skeleton);
                 }
@@ -130,6 +131,7 @@ export class PassGenerate {
                 for (let j = 0; j < 1; j++) {
                     // Depth-only pass — never needs TANGENT (see createShadowPass).
                     castPointShadowPass.setDefine(`USE_TANGENT`, false);
+                    this._copyVertexSlot(colorPass, castPointShadowPass);
                     if (use_skeleton) {
                         castPointShadowPass.setDefine(`USE_SKELETON`, use_skeleton);
                     }
@@ -147,6 +149,19 @@ export class PassGenerate {
                 shader.addRenderPass(castPointShadowPass);
             }
         }
+    }
+
+    /**
+     * A material's vertex slot (`Material.setShaderSlots`) moves the mesh in every pass that
+     * draws it. A pass made after the slots were set takes them from the colour pass.
+     */
+    private static _copyVertexSlot(colorPass: RenderShaderPass, pass: RenderShaderPass) {
+        const defines = colorPass.defineValue;
+        if (!defines[`USE_SLOT_VERTEX`]) return;
+        // The code first: a pass rebuilds when a define changes, and has to find it.
+        pass.setDefine(`ORI_SLOT_VERTEX_DECL`, defines[`ORI_SLOT_VERTEX_DECL`] ?? '');
+        pass.setDefine(`ORI_SLOT_VERTEX`, defines[`ORI_SLOT_VERTEX`] ?? '');
+        pass.setDefine(`USE_SLOT_VERTEX`, true);
     }
 
     public static createDepthPass(renderNode: RenderNode, shader: Shader) {
@@ -167,6 +182,7 @@ export class PassGenerate {
                 depthPass.setTexture(`baseMap`, colorPass.getTexture(`baseMap`));
                 // Depth prepass — never needs TANGENT (see createShadowPass).
                 depthPass.setDefine(`USE_TANGENT`, false);
+                this._copyVertexSlot(colorPass, depthPass);
                 if (use_skeleton) {
                     depthPass.setDefine(`USE_SKELETON`, use_skeleton);
                 }
@@ -202,6 +218,7 @@ export class PassGenerate {
             if (list.length <= i && colorPass.shaderState.useZ) {
                 const pass = new VelocityMaterialPass();
                 pass.setDefine(`USE_TANGENT`, false);
+                this._copyVertexSlot(colorPass, pass);
                 if (use_skeleton) pass.setDefine(`USE_SKELETON`, true);
                 if (useMorphTargets) pass.setDefine(`USE_MORPHTARGETS`, true);
                 if (useMorphNormals) pass.setDefine(`USE_MORPHNORMALS`, true);

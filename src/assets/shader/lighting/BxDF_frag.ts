@@ -128,7 +128,12 @@ export let BxDF_frag: string = /*wgsl*/ `
       #if USE_LIGHTMAP
           // Baked light arriving at the surface, on the second UV set. It joins the diffuse
           // ambient term: the surface's albedo and occlusion still apply.
-          irradiance += textureSample(lightMap, baseMapSampler, ORI_VertexVarying.fragUV1.xy).rgb * f32(LIGHTMAP_INTENSITY);
+          // A mesh without a second set is mapped with its first.
+          #if USE_SECONDUV
+              irradiance += textureSample(lightMap, baseMapSampler, ORI_VertexVarying.fragUV1.xy).rgb * f32(LIGHTMAP_INTENSITY);
+          #else
+              irradiance += textureSample(lightMap, baseMapSampler, ORI_VertexVarying.fragUV0.xy).rgb * f32(LIGHTMAP_INTENSITY);
+          #endif
       #endif
       fragData.Irradiance = irradiance.rgb ;
 

@@ -103,6 +103,26 @@ await test('vertex slot: moves the mesh in the colour pass, the depth prepass an
     const d = compareGrids(moved, lifted);
     if (d.max > 0.03) throw new Error(`differs from the moved box: max ${d.max.toFixed(4)} at ${d.worstCell}`);
     lit.setShaderSlots(null);
+    await shot();
+
+    // The same on a material that got its slots before any renderer had it, and on a clone
+    // of it: the depth and shadow passes are made later and have to take the slot along.
+    box.y = 3.5;
+    const reference = await shot();
+    box.y = 1;
+    const early = new LitMaterial();
+    early.baseColor = new Color(0.8, 0.8, 0.8, 1); early.roughness = 0.8;
+    early.setShaderSlots({ vertexDeclarations: `const SLOT_LIFT : f32 = 2.5;`, vertex: `vertexPosition.y += SLOT_LIFT;` });
+    renderer.material = early;
+    const first = compareGrids(reference, await shot());
+    noErrors();
+    if (first.max > 0.03) throw new Error(`slots set before the material was used: differs from the moved box, max ${first.max.toFixed(4)} at ${first.worstCell}`);
+    renderer.material = early.clone();
+    const cloned = compareGrids(reference, await shot());
+    noErrors();
+    if (cloned.max > 0.03) throw new Error(`clone: differs from the moved box, max ${cloned.max.toFixed(4)} at ${cloned.worstCell}`);
+    renderer.material = lit;
+    await shot();
 })
 
 await test('UnLitMaterial takes the same slots', async () => {
