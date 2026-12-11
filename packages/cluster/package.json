@@ -1,0 +1,31 @@
+{
+    "name": "@orillusion/cluster",
+    "version": "0.1.0",
+    "author": "Orillusion",
+    "description": "Orillusion cluster level of detail: meshes cut into clusters with coarser levels above them, picked on the GPU per instance and per piece",
+    "main": "./dist/cluster.umd.js",
+    "module": "./dist/cluster.es.js",
+    "module:dev": "./index.ts",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": { "module:dev": "./index.ts", "types": "./dist/index.d.ts", "import": "./dist/cluster.es.js", "require": "./dist/cluster.umd.js" },
+        "./builder": { "module:dev": "./builder.ts", "types": "./dist/builder.d.ts", "import": "./dist/builder.es.js" }
+    },
+    "bin": { "orillusion-cluster": "./bin/orillusion-cluster.mjs" },
+    "files": ["dist", "bin"],
+    "scripts": {
+        "build": "vite build && vite build --config vite.builder.config.js && npm run build:types && npm run build:clean",
+        "build:types": "tsc --emitDeclarationOnly --experimentalDecorators -p tsconfig.json",
+        "build:clean": "mv dist/packages/cluster/* dist && rm -rf dist/src && rm -rf dist/packages",
+        "docs": "npm run docs:typedoc ../../docs/cluster index.ts",
+        "docs:typedoc": "npx typedoc --plugin typedoc-plugin-markdown --tsconfig tsconfig.json --gitRevision main --hideBreadcrumbs --router member --readme none --excludeInternal --excludePrivate --excludeProtected --excludeExternals --sort source-order --out"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/Orillusion/orillusion.git"
+    },
+    "peerDependencies": {
+        "@orillusion/core": ">=0.10.0"
+    }
+}
