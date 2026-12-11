@@ -65,6 +65,12 @@ export class BitmapTexture2D extends Texture {
             : GPUTextureFormat.rgba8unorm;
     }
 
+    public releaseSource(ctx?: Context3D): boolean {
+        const released = super.releaseSource(ctx);
+        if (released) this._source = null;
+        return released;
+    }
+
     /**
      * get raw data of this texture
      */

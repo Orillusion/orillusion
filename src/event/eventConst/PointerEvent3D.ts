@@ -5,6 +5,12 @@ import type { HitInfo } from '../../components/shape/ColliderShape';
 
 type pickResult = {
     meshID: number,
+    /**
+     * `pixel` mode: the id of the item under the pointer, from a shader that draws many
+     * items in one call and writes its G-buffer by hand (w = -1, y = mesh id, z = this id).
+     * -1 otherwise.
+     */
+    meshSubID?: number,
     worldPos: Vector3,
     worldNormal: Vector3,
     screenUv?: Vector2,
@@ -39,6 +45,11 @@ export class PointerEvent3D extends CEvent {
      * Triggered when the touch point enters the collision
      */
     public static PICK_OVER = 'onPickOver';
+
+    /**
+     * Triggered after {@link PICK_CLICK} when the click that hit the collision was a right click
+     */
+    public static PICK_RIGHT_CLICK = 'onPickRightClick';
 
     /**
      * Triggered when the touch point clicked the collision

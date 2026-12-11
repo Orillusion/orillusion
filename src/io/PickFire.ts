@@ -168,6 +168,7 @@ export class PickFire extends CEventDispatcher {
                 worldNormal: this._pickCompute.getPickWorldNormal(),
                 screenUv: this._pickCompute.getPickScreenUV(),
                 meshID: this._pickCompute.getPickMeshID(),
+                meshSubID: this._pickCompute.getPickMeshSubID(),
             };
         } else {
             let intersection = this._interestList[0];
@@ -257,6 +258,14 @@ export class PickFire extends CEventDispatcher {
 
             if (target === this._lastDownTarget && target.object3D.containEventListener(PointerEvent3D.PICK_CLICK)) {
                 target.object3D.dispatchEvent(this._pickEvent);
+            }
+            // A right click is a click as before, and has an event of its own after it.
+            if (e.type === PointerEvent3D.POINTER_RIGHT_CLICK) {
+                this._pickEvent.type = PointerEvent3D.PICK_RIGHT_CLICK;
+                this.dispatchEvent(this._pickEvent);
+                if (target.object3D.containEventListener(PointerEvent3D.PICK_RIGHT_CLICK)) {
+                    target.object3D.dispatchEvent(this._pickEvent);
+                }
             }
         }
 

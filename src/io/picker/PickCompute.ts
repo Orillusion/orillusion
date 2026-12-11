@@ -51,6 +51,16 @@ export class PickCompute {
     }
 
     /**
+     * The id a shader wrote for the item under the pointer (a line, a point of a cloud),
+     * when it writes its G-buffer by hand with w = -1: x = depth, y = mesh id, z = this id.
+     * -1 for everything else.
+     */
+    public getPickMeshSubID(): number {
+        const id = this._outBuffer.outFloat32Array[16];
+        return id < 0 ? -1 : Math.floor(id + 0.1);
+    }
+
+    /**
      * Returns world position of pick result
      * @returns
      */

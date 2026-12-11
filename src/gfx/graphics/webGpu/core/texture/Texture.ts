@@ -502,6 +502,26 @@ export class Texture implements GPUSamplerDescriptor {
     }
 
     /**
+     * Upload the source image now and let go of it, so that it does not stay in memory
+     * next to its copy on the GPU: for many textures made from decoded images (map tiles,
+     * icons, labels). After the call the caller may `close()` an `ImageBitmap` it passed in.
+     *
+     * The texture can not be made again from its source afterwards: change `useMipmap`
+     * and the like before releasing, not after.
+     *
+     * @param ctx the engine's context, for a texture that no material has used yet
+     * @returns false when there was no source to release
+     */
+    public releaseSource(ctx?: Context3D): boolean {
+        if (!this._sourceImageData) return false;
+        this._ensureBound(ctx);
+        // creates the GPU texture, copies the image into it and builds its mipmaps
+        void this.gpuTexture;
+        this._sourceImageData = null;
+        return true;
+    }
+
+    /**
      * the cached CPU source image used to (re)upload the GPU texture
      */
     public get sourceImageData() {

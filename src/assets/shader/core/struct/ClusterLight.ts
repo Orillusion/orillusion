@@ -58,7 +58,13 @@ export let ClusterLight: string = /*wgsl*/ `
     }
 
     fn getClusterId3() -> vec3<u32> {
-        let z = linearTo01Depth(ORI_VertexVarying.fragCoord.z) ; 
+        // With logarithmic depth fragCoord.z is not the projection's depth; the view depth
+        // is what the vertex stage left in fragPosition.w.
+        #if USE_LOGDEPTH
+            let z = ORI_VertexVarying.fragPosition.w ;
+        #else
+            let z = linearTo01Depth(ORI_VertexVarying.fragCoord.z) ;
+        #endif
 
         let sliceScale = f32(clustersUniform.clusterTileZ) / log2(globalUniform.far / globalUniform.near);
         let sliceBias = -(f32(clustersUniform.clusterTileZ) * log2(globalUniform.near) / log2(globalUniform.far / globalUniform.near));

@@ -19,12 +19,16 @@
 * **profiling:** `GPUProfiler` (`GPUProfiler.of(engine.context3D)`) times every render graph pass on the GPU with timestamp queries
 * **cluster:** new package `@orillusion/cluster`: cluster level of detail. `ClusterBuilder` cuts a mesh into clusters with coarser levels above them (in the browser, a worker or Node; `orillusion-cluster model.glb` on the command line), `ClusterRenderer` draws many instances of it and picks on the GPU, per instance and per cluster, the detail each camera needs — view, shadow, probe and capture cameras
 * **render:** `USE_VERTEX_PULL`: the standard vertex stage (colour, depth, shadow and motion vector passes) can take its vertex from a function the drawing node supplies instead of from vertex buffers; `CameraCullHooks` calls registered nodes before the render pass of every camera of a frame
+* **pick:** pixel picking reports `meshSubID`: a shader that draws many items in one call and writes its G-buffer by hand (`x` depth, `y` mesh id, `z` item id, `w = -1`) has the item under the pointer identified; `PointerEvent3D.PICK_RIGHT_CLICK` follows `PICK_CLICK` for a right click
+* **texture:** `texture.releaseSource()` uploads now and lets go of the source image, so a decoded bitmap need not stay in memory next to its GPU copy
 * **test:** screenshot regression tests
 
 
 ### Bug Fixes
 
 * **render:** an object removed from the scene is drawn again when it is added back
+* **light:** with `useLogDepth`, a shader that looks up its cluster of point and spot lights takes the slice from the view depth, not from the logarithmic depth
+* **sky:** `EarthAtmRenderer` writes linear colour: it was encoded twice and came out pale
 * **render:** instanced lit pipelines were invalid (`instanceDrawID` and `irradianceData` shared a binding)
 * **render:** `HiZPass` builds the depth pyramid from the opaque scene's depth buffer, so see-through surfaces no longer occlude
 * **render:** a scene capture with GPU culling on no longer fails to build its first lit pipeline (`SceneCapturePass` now runs after `ReflectionPass`)

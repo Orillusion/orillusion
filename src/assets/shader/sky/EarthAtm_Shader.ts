@@ -338,7 +338,7 @@ export class EarthAtm_Shader {
         let e = 0.14;
         color = clamp((color * (a * color + b)) / (color * (c * color + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
         
-        // Gamma correction
+        // The colours from here on are what the screen should show.
         color = pow(color, vec3<f32>(1.0 / 2.2));
         
         // Sun disc composited AFTER tone mapping (always visible)
@@ -352,6 +352,9 @@ export class EarthAtm_Shader {
         
         // Alpha
         let scatterIntensity = length(color);
+        // The colour buffer is linear and is encoded when it is presented: written as
+        // it is, the sky would be encoded twice and come out pale.
+        color = pow(color, vec3<f32>(2.2));
         var alpha = 1.0;
         if (!hitAtm) {
             alpha = clamp(scatterIntensity * 2.0, 0.0, 1.0);

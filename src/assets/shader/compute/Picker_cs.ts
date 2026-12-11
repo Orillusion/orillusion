@@ -34,13 +34,23 @@ export let Picker_cs: string = /*wgsl*/ `
     let mouseUV = screenPoint * vec2<f32>(texSize.xy);
     let fragCoord =  vec2<i32>(i32(mouseUV.x), i32(mouseUV.y));
     var gBuffer = getGBuffer( fragCoord ) ;
-    let pick_meshID = getIDFromGBuffer_i32(gBuffer);
+    var pick_meshID = getIDFromGBuffer_i32(gBuffer);
+    var pick_meshSubID = -1.0;
+    var wNormal = vec3<f32>(0.0);
+    // A shader that draws many items in one call writes its G-buffer by hand:
+    // w = -1 marks x = depth, y = mesh id, z = an id of its own for the item.
+    if (gBuffer.w == -1.0) {
+        pick_meshID = i32(gBuffer.y + 0.1);
+        pick_meshSubID = gBuffer.z;
+    } else {
+        wNormal = getWorldNormalFromGBuffer(gBuffer);
+    }
     outBuffer.pick_meshID = f32(pick_meshID) ;
     outBuffer.pick_meshID2 = f32(pick_meshID) ;
     outBuffer.pick_Tangent = vec4<f32>(2.0,2.0,2.0,2.0) ;
+    outBuffer.v4 = vec4<f32>(pick_meshSubID, 0.0, 0.0, 0.0) ;
     outBuffer.pick_UV = vec2<f32>(globalUniform.mouseX,globalUniform.mouseY) ;
     let wPosition = getWorldPositionFromGBuffer(gBuffer,screenPoint);
-    let wNormal = getWorldNormalFromGBuffer(gBuffer);
     outBuffer.pick_Position = vec4<f32>(wPosition, 1.0) ;
     outBuffer.pick_Normal = vec4<f32>(wNormal, 1.0) ;
     }
