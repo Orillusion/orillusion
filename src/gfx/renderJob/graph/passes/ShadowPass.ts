@@ -1,3 +1,4 @@
+import { CameraCullHooks } from '../../cull/CameraCullHooks';
 import { DirectLight } from '../../../../components/lights/DirectLight';
 import { RenderNode } from '../../../../components/renderer/RenderNode';
 import { Camera3D } from '../../../../core/Camera3D';
@@ -253,6 +254,7 @@ export class ShadowPass extends RenderGraphPass {
         // layerMask=All keeps the old "every node casts shadow" path.
         const layered = this.collectLayered(view, shadowCamera);
         shadowCamera.transform.updateWorldMatrix();
+        CameraCullHooks.notify(view, shadowCamera, true);
 
         // With `setting.render.gpuCull` the slots of the view's cull system are
         // culled once more, for this shadow camera, and the casters drawn from

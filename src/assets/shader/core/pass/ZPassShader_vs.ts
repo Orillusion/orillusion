@@ -44,7 +44,12 @@ export let ZPassShader_vs: string = /*wgsl*/ `
     #endif
 
     @vertex
+    #if USE_VERTEX_PULL
+    fn main(input: VertexInput) -> VertexOutput {
+        let vertex = ORI_PullVertex(input.instance, input.vertex);
+    #else
     fn main(vertex: VertexAttributes) -> VertexOutput {
+    #endif
         #if USE_INSTANCEDRAW
             // instance i of an InstanceDrawComponent group -> its model matrix
             worldMatrix = models.matrix[instanceDrawID.matrixIDs[vertex.index]];

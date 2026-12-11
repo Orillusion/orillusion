@@ -1,3 +1,4 @@
+import { CameraCullHooks } from '../../cull/CameraCullHooks';
 import { SceneCaptureCameraComponent } from '../../../../components/SceneCaptureCameraComponent';
 import { RenderNode } from '../../../../components/renderer/RenderNode';
 import { Camera3D } from '../../../../core/Camera3D';
@@ -148,6 +149,7 @@ export class SceneCapturePass extends RenderGraphPass {
         renderContext.clean();
         // With `setting.render.gpuCull`: the slots culled for the capture camera.
         renderContext.gpuCull = GPUCullAccess.cullFor(view, camera);
+        CameraCullHooks.notify(view, camera);
         renderContext.gpuCullCamera = camera;
         renderContext.beginOpaqueRenderPass();
         const opaqueEncoder = renderContext.encoder;

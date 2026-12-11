@@ -1,3 +1,4 @@
+import { CameraCullHooks } from '../../cull/CameraCullHooks';
 import { LightType } from '../../../../components/lights/LightData';
 import { ILight } from '../../../../components/lights/ILight';
 import { RenderNode } from '../../../../components/renderer/RenderNode';
@@ -199,6 +200,7 @@ export class PointShadowPass extends RenderGraphPass {
         shadowCamera.transform.updateWorldMatrix(true);
         // With `setting.render.gpuCull`: the slots culled for this face's camera.
         renderContext.gpuCull = GPUCullAccess.cullFor(view, shadowCamera);
+        CameraCullHooks.notify(view, shadowCamera, true);
         renderContext.gpuCullCamera = shadowCamera;
 
         renderContext.beginOpaqueRenderPass();

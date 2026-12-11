@@ -70,7 +70,12 @@ export let VelocityPass_shader: string = /*wgsl*/ `
     #endif
 
     @vertex
+    #if USE_VERTEX_PULL
+    fn vert(input: VertexInput) -> VertexOutput {
+        let vertex = ORI_PullVertex(input.instance, input.vertex);
+    #else
     fn vert(vertex: VertexAttributes) -> VertexOutput {
+    #endif
         #if USE_INSTANCEDRAW
             let modelIndex = instanceDrawID.matrixIDs[vertex.index];
         #else

@@ -35,7 +35,12 @@ var<private> worldMatrix: mat4x4<f32>;
 #endif
 
 @vertex
+#if USE_VERTEX_PULL
+fn main(input:VertexInput) -> VertexOutput {
+    let vertex = ORI_PullVertex(input.instance, input.vertex);
+#else
 fn main(vertex:VertexAttributes) -> VertexOutput {
+#endif
     // An InstanceDrawComponent draws instance i of a group; the group's
     // buffer says which model matrix that is.
     #if USE_INSTANCEDRAW
@@ -116,7 +121,12 @@ var<private> worldMatrix: mat4x4<f32>;
 #endif
 
 @vertex
+#if USE_VERTEX_PULL
+fn main(input:VertexInput) -> VertexOutput {
+    let vertex = ORI_PullVertex(input.instance, input.vertex);
+#else
 fn main(vertex:VertexAttributes) -> VertexOutput {
+#endif
     // An InstanceDrawComponent draws instance i of a group; the group's
     // buffer says which model matrix that is.
     #if USE_INSTANCEDRAW

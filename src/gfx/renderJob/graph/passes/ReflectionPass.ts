@@ -1,3 +1,4 @@
+import { CameraCullHooks } from '../../cull/CameraCullHooks';
 import { PreFilteredEnvironment_cs } from '../../../../assets/shader/compute/PreFilteredEnvironment_cs';
 import { RenderNode } from '../../../../components/renderer/RenderNode';
 import { Camera3D } from '../../../../core/Camera3D';
@@ -166,6 +167,7 @@ export class ReflectionPass extends RenderGraphPass {
             const culled = faces.map(camera => {
                 camera.onUpdate();
                 camera.transform.updateWorldMatrix(true);
+                CameraCullHooks.notify(view, camera);
                 return GPUCullAccess.cullFor(view, camera);
             });
             this._renderContext.beginOpaqueRenderPass();

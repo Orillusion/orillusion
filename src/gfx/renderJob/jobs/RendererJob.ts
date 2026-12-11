@@ -1,3 +1,4 @@
+import { CameraCullHooks } from '../cull/CameraCullHooks';
 import { Camera3D } from '../../../core/Camera3D';
 import { View3D } from '../../../core/View3D';
 import { PickFire } from '../../../io/PickFire';
@@ -80,6 +81,7 @@ export class RendererJob {
         GlobalBindGroup.getLightEntries(view.scene).update(view);
         GlobalBindGroup.getReflectionEntries(view.scene).update(view);
         this.occlusionSystem.update(view.camera, view.scene);
+        CameraCullHooks.notify(view, view.camera);
         this.graph.execute(this.occlusionSystem, this._frameIndex++);
     }
 
