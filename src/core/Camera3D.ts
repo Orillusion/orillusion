@@ -226,6 +226,17 @@ export class Camera3D extends ComponentBase {
     }
 
     /**
+     * Change the near and far planes and rebuild the projection now, keeping the kind of
+     * projection, the field of view and the aspect. Assigning `near` or `far` alone does
+     * not rebuild it: the new values wait for the next `updateProjection` (a resize).
+     */
+    public setClipPlanes(near: number, far: number): void {
+        if (this.type == CameraType.perspective) this.perspective(this.fov, this.aspect, near, far);
+        else if (this.frustumSize && !this.frustumDepth) this.ortho2(this.frustumSize, near, far);
+        else this.orthoOffCenter(this.left, this.right, this.bottom, this.top, near, far);
+    }
+
+    /**
      * Compute a legacy auto shadow-bias baseline for the given depth texture size.
      *
      * Legacy auto baseline used by DDGI / GodRay compute paths.

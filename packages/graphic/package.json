@@ -7,6 +7,13 @@
     "module": "./dist/graphic.es.js",
     "module:dev": "./index.ts",
     "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/graphic.es.js",
+            "require": "./dist/graphic.umd.js"
+        }
+    },
     "files": ["dist"],
     "scripts": {
         "dev": "vite",
