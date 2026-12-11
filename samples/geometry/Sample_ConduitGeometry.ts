@@ -1,6 +1,7 @@
 import { BitmapTexture2D, Color, Engine3D, ExtrudeGeometry, GeometryBase, LitMaterial, MeshRenderer, Object3D, Scene3D, SphereGeometry, Vector3 } from "@orillusion/core";
 import { createExampleScene, createSceneParam } from "@samples/utils/ExampleScene";
 import { GUIHelp } from "@orillusion/debug/GUIHelp";
+import { gridTextureURL } from '@samples/utils/ProceduralTexture';
 
 // An sample to use ExtrudeGeometry
 class Sample_ConduitGeometry {
@@ -40,7 +41,7 @@ class Sample_ConduitGeometry {
         let texture = new BitmapTexture2D(true, this.engine.context3D);
         texture.addressModeU = "repeat";
         texture.addressModeV = "repeat";
-        await texture.load('textures/grid.jpg');
+        await texture.load(gridTextureURL());
         this.material.baseMap = texture;
     }
 

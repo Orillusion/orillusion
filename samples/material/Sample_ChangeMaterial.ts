@@ -2,6 +2,7 @@ import { GUIHelp } from "@orillusion/debug/GUIHelp";
 import { Scene3D, Engine3D, AtmosphericComponent, CameraUtil, HoverCameraController, View3D, Object3D, DirectLight, KelvinUtil, MeshRenderer, UnLitMaterial, PlaneGeometry, LitMaterial, Color, BoxGeometry } from "@orillusion/core";
 import { UVMoveComponent } from "@samples/material/script/UVMoveComponent";
 import { GUIUtil } from "@samples/utils/GUIUtil";
+import { cellTextureURL, gridTextureURL } from '@samples/utils/ProceduralTexture';
 
 
 class Sample_ChangeMaterial {
@@ -70,8 +71,8 @@ class Sample_ChangeMaterial {
         }
 
         {
-            let tex1 = await this.engine.res.loadTexture("textures/cell.png");
-            let tex2 = await this.engine.res.loadTexture("textures/grid.jpg");
+            let tex1 = await this.engine.res.loadTexture(cellTextureURL());
+            let tex2 = await this.engine.res.loadTexture(gridTextureURL());
             let tex3 = await this.engine.res.loadTexture("textures/KB3D_NTT_Ads_basecolor.png");
 
             let mat1 = new LitMaterial();

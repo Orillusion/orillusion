@@ -3,6 +3,7 @@ import { createExampleScene, createSceneParam } from "@samples/utils/ExampleScen
 import { UVMoveComponent } from "@samples/material/script/UVMoveComponent";
 import { GUIHelp } from "@orillusion/debug/GUIHelp";
 import { GUIUtil } from "@samples/utils/GUIUtil";
+import { cellTextureURL } from '@samples/utils/ProceduralTexture';
 
 // An sample to use ExtrudeGeometry and make uv move animation
 class Sample_ConduitGeometry3 {
@@ -46,7 +47,7 @@ class Sample_ConduitGeometry3 {
         let texture = new BitmapTexture2D(true, this.engine.context3D);
         texture.addressModeU = "repeat";
         texture.addressModeV = "repeat";
-        await texture.load('textures/cell.png');
+        await texture.load(cellTextureURL());
         this.material.baseMap = texture;
     }
 

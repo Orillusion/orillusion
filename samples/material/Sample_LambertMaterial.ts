@@ -1,6 +1,7 @@
 import { Object3D, Scene3D, Engine3D, AtmosphericComponent, CameraUtil, HoverCameraController, View3D, DirectLight, KelvinUtil, BitmapTexture2D, Color, PlaneGeometry, MeshRenderer, UnLitMaterial, SphereGeometry, LitMaterial, LambertMaterial } from "@orillusion/core";
 import { GUIHelp } from "@orillusion/debug/GUIHelp";
 import { GUIUtil } from "@samples/utils/GUIUtil";
+import { gridTextureURL } from '@samples/utils/ProceduralTexture';
 
 class Sample_LambertMaterial {
     lightObj3D: Object3D;
@@ -47,7 +48,7 @@ class Sample_LambertMaterial {
         // create a unlit plane
         {
             let texture = new BitmapTexture2D();
-            await texture.load('textures/grid.jpg');
+            await texture.load(gridTextureURL());
             let mat = new UnLitMaterial();
             mat.baseMap = texture;
             mat.baseColor = new Color(1, 1, 1, 1);

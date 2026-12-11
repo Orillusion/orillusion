@@ -1,3 +1,4 @@
+import { gridTextureURL, arrowTextureURL } from '@samples/utils/ProceduralTexture';
 import {
     AtmosphericComponent, BitmapTexture2D, BoxGeometry, CameraUtil, Color, DecalComponent,
     DirectLight, Engine3D, HoverCameraController, KelvinUtil, LitMaterial, MeshRenderer,
@@ -241,13 +242,13 @@ export class Sample_DecalShadowVolume {
                 kind: 'img', name: 'grid', theta: 0.0, phi: -0.42,
                 width: 12, depth: 14,
                 tint: [1.0, 1.0, 1.0, 1.0],
-                url: 'textures/grid.jpg',
+                url: gridTextureURL(),
             },
             {
                 kind: 'img', name: 'arrowTex', theta: 0.0, phi: 0.45,
                 width: 10, depth: 12,
                 tint: [1.0, 1.0, 1.0, 1.0],
-                url: 'textures/arrow.png',
+                url: arrowTextureURL(),
             },
         ];
 

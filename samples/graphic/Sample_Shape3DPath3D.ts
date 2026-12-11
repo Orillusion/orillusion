@@ -3,6 +3,7 @@ import { Object3D, Scene3D, Engine3D, AtmosphericComponent, CameraUtil, HoverCam
 import { Stats } from "@orillusion/stats";
 import { Shape3DMaker, Shape3D, LineJoin } from "@orillusion/graphic";
 import { GUIShape3D } from "@samples/utils/GUIShape3D";
+import { gridTextureURL } from '@samples/utils/ProceduralTexture';
 
 /**
  * This example shows how to use Shape3D to draw various different paths in 3D space.
@@ -76,7 +77,7 @@ export class Sample_Shape3DPath3D {
     private maker: Shape3DMaker;
     private async addNode() {
         let texts = [];
-        texts.push(await this.engine.res.loadTexture("textures/grid.jpg") as BitmapTexture2D);
+        texts.push(await this.engine.res.loadTexture(gridTextureURL()) as BitmapTexture2D);
 
         let bitmapTexture2DArray = new BitmapTexture2DArray(texts[0].width, texts[0].height, texts.length, this.engine.context3D);
         bitmapTexture2DArray.setTextures(texts);
