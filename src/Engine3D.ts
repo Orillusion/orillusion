@@ -1,6 +1,7 @@
 import { CSM } from './core/csm/CSM';
 import { CanvasConfig } from './gfx/graphics/webGpu/CanvasConfig';
 import { Color } from './math/Color';
+import type { Texture } from './gfx/graphics/webGpu/core/texture/Texture';
 import { EngineSetting } from './setting/EngineSetting';
 import { Time } from './util/Time';
 import { InputSystem } from './io/InputSystem';
@@ -36,7 +37,7 @@ export type EngineSettingInit = DeepPartial<EngineSetting>;
 
 type DeepPartial<T> = T extends (infer U)[]
     ? DeepPartial<U>[]
-    : T extends Function
+    : T extends Function | Color | Texture
     ? T
     : T extends object
     ? { [P in keyof T]?: DeepPartial<T[P]> }

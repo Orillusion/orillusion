@@ -173,8 +173,10 @@ export class BitmapTextureCube extends TextureCube {
                 loadImage(i, this._images[i] as any);
             }
         } else {
-            //@bug not generate OffscreenCanvas
-            if ((typeof HTMLCanvasElement !== 'undefined' && this._images instanceof HTMLCanvasElement) || (typeof OffscreenCanvas !== 'undefined' && this._images instanceof OffscreenCanvas) || this._images instanceof ImageBitmap) {
+            // Six canvases or bitmaps are uploaded as they are. (The test used to look at the
+            // array instead of its items, so these never reached the GPU.)
+            const first = this._images?.[0];
+            if ((typeof HTMLCanvasElement !== 'undefined' && first instanceof HTMLCanvasElement) || (typeof OffscreenCanvas !== 'undefined' && first instanceof OffscreenCanvas) || (typeof ImageBitmap !== 'undefined' && first instanceof ImageBitmap)) {
                 this.generateImages(this._images);
             }
         }

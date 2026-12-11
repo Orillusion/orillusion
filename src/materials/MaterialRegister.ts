@@ -24,7 +24,6 @@ export type MaterialClassName =
     | 'LitMaterial'
     | 'BoxMaterial'
     | 'SkeletonMaterial'
-    | 'GlassMaterial'
     | 'PavementMaterial'
     | 'PointMaterial'
     | 'none';

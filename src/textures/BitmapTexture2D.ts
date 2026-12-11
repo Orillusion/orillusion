@@ -166,7 +166,8 @@ export class BitmapTexture2D extends Texture {
             imageBitmap = await createImageBitmap(imageBitmap, {
                 resizeWidth: width,
                 resizeHeight: height,
-                imageOrientation: this.flipY ? "flipY" : "from-image",
+                // already flipped above: once more would turn it back
+                imageOrientation: "from-image",
                 premultiplyAlpha: 'none'
             });
         }

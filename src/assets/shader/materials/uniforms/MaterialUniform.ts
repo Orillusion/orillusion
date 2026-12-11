@@ -7,9 +7,6 @@ export let MaterialUniform : string = /*wgsl*/ `
         #include "PhysicMaterialUniform_frag"
        #endif
 
-       #if USE_ColorLit
-       #endif
-
        #if USE_UnLit
        #endif
     }
