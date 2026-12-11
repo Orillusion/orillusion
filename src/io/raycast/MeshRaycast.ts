@@ -54,6 +54,24 @@ export interface MeshRaycastOptions {
 export class MeshRaycast {
     // Matrix4 storage comes from a pool that exists only after engine init: create lazily.
     private static _inv: Matrix4;
+
+    /**
+     * The inverse of a world matrix, also of one that scales a mesh down to almost nothing:
+     * `Matrix4.invert` leaves a matrix as it is when its determinant is under 1e-11, which a
+     * uniform scale of 0.0002 already is. The matrix is brought to unit scale first.
+     */
+    private static _inverse(world: Matrix4, target: Matrix4): Matrix4 {
+        target.copy(world);
+        const m = target.rawData;
+        const scale = Math.sqrt(Math.max(m[0] * m[0] + m[1] * m[1] + m[2] * m[2], m[4] * m[4] + m[5] * m[5] + m[6] * m[6], m[8] * m[8] + m[9] * m[9] + m[10] * m[10]));
+        if (!(scale > 0) || !isFinite(scale) || (scale > 0.01 && scale < 100)) return target.invert();
+        // inverse(M) = k * inverse(k * M)
+        const k = 1 / scale;
+        for (let i = 0; i < 16; i++) m[i] *= k;
+        target.invert();
+        for (let i = 0; i < 16; i++) m[i] *= k;
+        return target;
+    }
     private static _o: Vector3 = new Vector3();
     private static _d: Vector3 = new Vector3();
     private static _opts: MeshBVHRayOptions = {};
@@ -67,7 +85,7 @@ export class MeshRaycast {
     public static intersect(geometry: GeometryBase, worldMatrix: Matrix4, ray: Ray, options: MeshRaycastOptions, out: RaycastHit[]): number {
         if (!geometry || !MeshBVH.getAttributeView(geometry, VertexAttributeName.position)) return 0;
 
-        const inv = (MeshRaycast._inv ||= new Matrix4()).copy(worldMatrix).invert();
+        const inv = MeshRaycast._inverse(worldMatrix, MeshRaycast._inv ||= new Matrix4());
         const o = Matrix4.transformPoint(inv, ray.origin, MeshRaycast._o);
         const d = Matrix4.transformVector(inv, ray.direction, MeshRaycast._d);
         const len = d.length;
@@ -131,7 +149,7 @@ export class MeshRaycast {
                 if (!deformed.worldSpace) return MeshRaycast.intersect(deformed.geometry, world, ray, opts, out);
                 const first = out.length;
                 const n = MeshRaycast.intersect(deformed.geometry, MeshRaycast._identity(), ray, opts, out);
-                const inv = (MeshRaycast._inv2 ||= new Matrix4()).copy(world).invert();
+                const inv = MeshRaycast._inverse(world, MeshRaycast._inv2 ||= new Matrix4());
                 for (let i = first; i < out.length; i++) Matrix4.transformPoint(inv, out[i].point, out[i].localPoint);
                 return n;
             }

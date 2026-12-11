@@ -17,6 +17,9 @@ export class EarthAtmRenderer extends MeshRenderer {
      */
     public earthAtmMaterial: EarthAtmMaterial;
 
+    /** A shell around the scene, not something in it: rays skip it unless `Raycaster.includeSky` is set. @internal */
+    public readonly _pickAsSky: boolean = true;
+
     /**
      * Radius of the earth sky sphere (should be larger than atmosphere radius)
      */

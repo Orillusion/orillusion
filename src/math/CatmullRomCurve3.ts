@@ -16,7 +16,7 @@ export type CatmullRomType = 'centripetal' | 'chordal' | 'catmullrom';
  *
  * `'centripetal'` (default) never forms cusps or self-intersections inside a
  * segment; `'chordal'` is looser; `'catmullrom'` is the classic uniform
- * spline with a `tension` knob (0 = loose … 1 = straight segments).
+ * spline with a `tension` knob (0 = straight segments … 1 = the loosest curve).
  * @group Math
  */
 export class CatmullRomCurve3 {

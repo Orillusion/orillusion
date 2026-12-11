@@ -181,5 +181,30 @@ await test('onLevelChange fires once per switch; removeLevel re-enables objects'
     root.destroy(true);
 })
 
+await test('hidden and shown again with its object, the group still shows one level', async () => {
+    const { lod, root, levels } = makeGroup(1);
+    lod.radius = 1;
+    lod.hysteresis = 0;
+    levels.forEach((o, i) => lod.addLevel(o, [0.10, 0.04, 0.02][i]));
+    view.camera.object3D.z = 10;
+    await reached(() => lod.currentLevel === 0 && shownLevels(levels).length === 1);
+    // transform.enable reaches every child: all levels go, and all come back
+    root.transform.enable = false;
+    expect(shownLevels(levels)).toEqual([]);
+    // while hidden a level change must not switch one of them on
+    view.camera.object3D.z = 30;
+    await new Promise(r => setTimeout(r, 300));
+    expect(shownLevels(levels)).toEqual([]);
+    root.transform.enable = true;
+    await reached(() => lod.currentLevel === 1 && shownLevels(levels).length === 1);
+    expect(shownLevels(levels)).toEqual([1]);
+    // a level object destroyed behind the group's back does not break the updates
+    levels[2].destroy(true);
+    view.camera.object3D.z = 10;
+    await reached(() => lod.currentLevel === 0);
+    expect(levels[0].transform.enable).tobe(true);
+    root.destroy(true);
+})
+
 Engine3D.pause();
 setTimeout(end, 500)

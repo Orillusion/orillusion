@@ -265,5 +265,26 @@ await test('setFromCamera / setFromCameraNDC aim through the same pixel', async 
     expect(ha.normal.dotProduct(toCam)).toSubequal(1, 2e-2);
 })
 
+await test('a mesh scaled down to almost nothing is still hit where it is', async () => {
+    // Matrix4.invert gives up under a determinant of 1e-11: a uniform scale of 1e-4 is 1e-12.
+    const tiny = mesh(quads([0]), new Vector3(5, 5, 0), new Vector3(1e-4, 1e-4, 1e-4), 'tiny');
+    const hits = down(5, 5).intersectObject(tiny);
+    expect(hits.length).tobe(1);
+    expect(hits[0].point.x).toSubequal(5, 1e-3);
+    expect(hits[0].distance).toSubequal(10, 1e-3);
+    // and beside it, not at all (the unturned matrix used to put it at the origin's scale)
+    expect(down(5.001, 5).intersectObject(tiny).length).tobe(0);
+    expect(down(0, 0).intersectObject(tiny).length).tobe(0);
+})
+
+await test('a renderer marked as a shell around the scene is skipped like the sky', async () => {
+    const shell = mesh(quads([0]), new Vector3(0, 0, -50), new Vector3(100, 100, 1), 'shell');
+    (shell.getComponent(MeshRenderer) as any)._pickAsSky = true;
+    expect(down().intersectObject(shell).length).tobe(0);
+    const caster = down();
+    caster.includeSky = true;
+    expect(caster.intersectObject(shell).length).tobe(1);
+})
+
 Engine3D.pause();
 setTimeout(end, 500)

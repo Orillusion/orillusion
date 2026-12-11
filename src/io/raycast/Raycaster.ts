@@ -180,7 +180,8 @@ export class Raycaster {
     }
 
     private static _isSky(r: MeshRenderer): boolean {
-        return r instanceof SkyRenderer || r instanceof EarthSkyRenderer;
+        // `_pickAsSky`: shells drawn around the scene by renderers this module does not import (EarthAtmRenderer)
+        return r instanceof SkyRenderer || r instanceof EarthSkyRenderer || (r as any)._pickAsSky === true;
     }
 
     private static _batches(obj: Object3D): boolean {

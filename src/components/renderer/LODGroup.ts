@@ -261,6 +261,12 @@ export class LODGroup extends ComponentBase {
     public onUpdate(view?: View3D): void {
         const cam = this.camera ?? view?.camera ?? this.transform.view3D?.camera;
         if (!cam || this._levels.length === 0) return;
+        // Hidden with its object (`transform.enable`, which reaches the level objects too):
+        // nothing to choose, and whatever comes back with it is sorted out then.
+        if (!this.transform.enable) {
+            this._hasApplied = false;
+            return;
+        }
         this._lastMetric = this.measure(cam);
         this._apply(this.selectLevel(this._lastMetric, this._currentLevel));
     }
@@ -272,7 +278,7 @@ export class LODGroup extends ComponentBase {
     }
 
     public destroy(force?: boolean): void {
-        for (const level of this._levels) for (const o of level.objects) o.transform.enable = true;
+        for (const level of this._levels) for (const o of level.objects) if (o.transform) o.transform.enable = true;
         this._levels.length = 0;
         this._onLevelChange = null;
         super.destroy(force);
@@ -298,11 +304,14 @@ export class LODGroup extends ComponentBase {
     }
 
     private _apply(level: number): void {
-        if (this._hasApplied && level === this._currentLevel) return;
         const previous = this._currentLevel;
+        // Every time, not only on a change of level: showing the group's object again
+        // shows every level object with it.
         for (let i = 0; i < this._levels.length; i++) {
             const show = i === level;
             for (const o of this._levels[i].objects) {
+                // a level object that was destroyed without removeLevel
+                if (!o.transform) continue;
                 if (o.transform.enable !== show) o.transform.enable = show;
             }
         }

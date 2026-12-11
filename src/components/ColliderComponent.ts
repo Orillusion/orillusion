@@ -6,6 +6,7 @@ import { BoxColliderShape } from "./shape/BoxColliderShape";
 import { ColliderShape, ColliderShapeType, HitInfo } from "./shape/ColliderShape";
 import type { MeshColliderShape } from "./shape/MeshColliderShape";
 import { MeshRenderer } from "./renderer/MeshRenderer";
+import type { GeometryBase } from "../core/geometry/GeometryBase";
 
 /**
  * collider component
@@ -60,12 +61,21 @@ export class ColliderComponent extends ComponentBase {
             const shape = this._shape;
             if (shape.shapeType === ColliderShapeType.Mesh) {
                 const meshShape = shape as MeshColliderShape;
+                // A mesh this collider chose itself follows the renderer: another geometry
+                // (a level of detail, a rebuilt mesh) is the one to pick from then on.
+                if (this._autoMesh && meshShape.mesh === this._autoMesh) {
+                    const renderer = this._renderer();
+                    if (!renderer || renderer.geometry !== meshShape.mesh) {
+                        meshShape.mesh = null;
+                        meshShape.renderer = null;
+                    }
+                }
                 if (!meshShape.mesh || !meshShape.renderer) {
                     // A mesh collider without a mesh picks the geometry drawn by
                     // this object; knowing the renderer lets skinned / morphed
                     // meshes be picked as drawn.
                     const renderer = this._renderer();
-                    if (!meshShape.mesh) meshShape.mesh = renderer ? renderer.geometry : null;
+                    if (!meshShape.mesh) this._autoMesh = meshShape.mesh = renderer ? renderer.geometry : null;
                     if (renderer && renderer.geometry === meshShape.mesh) meshShape.renderer = renderer;
                 }
             }
@@ -73,6 +83,9 @@ export class ColliderComponent extends ComponentBase {
         }
         return null;
     }
+
+    /** The geometry this collider took from its object's renderer, when it was not given one. */
+    private _autoMesh: GeometryBase | null = null;
 
     private _renderer(): MeshRenderer {
         let renderer: MeshRenderer = null;
