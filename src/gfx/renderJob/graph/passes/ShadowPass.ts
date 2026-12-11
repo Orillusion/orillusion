@@ -18,9 +18,9 @@ import { RTFrame } from '../../frame/RTFrame';
 import { OcclusionSystem } from '../../occlusion/OcclusionSystem';
 import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
-import { GPUCullDrawFilter, GPUCullDrawList } from '../../cull/GPUCullDrawList';
-import { GPUCullView } from '../../cull/GPUCullView';
-import { GPUCullPass } from './GPUCullPass';
+import type { GPUCullDrawFilter, GPUCullDrawList } from '../../cull/GPUCullDrawList';
+import type { GPUCullView } from '../../cull/GPUCullView';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
 import { VisibleLayer } from '../../config/VisibleLayer';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { buildOpBundles, buildTrBundles, dependOnIfRegistered, preInitPassPipelines } from './_helpers';
@@ -258,15 +258,17 @@ export class ShadowPass extends RenderGraphPass {
         // culled once more, for this shadow camera, and the casters drawn from
         // those commands. The static layer is not: it is rendered once and has
         // to hold every static caster.
-        const system = kind !== 'static' ? GPUCullPass.systemOf(view) : null;
+        const system = kind !== 'static' ? GPUCullAccess.systemOf(view) : null;
         let cull: GPUCullView | null = null;
-        if (system?.culledCamera) {
-            cull = system.viewFor(shadowCamera);
-            cull.execute(shadowCamera);
+        if (system) {
             // Instanced groups cull their own instances for this camera.
             for (const list of [layered.opaque, layered.transparent]) {
                 for (const node of list) (node as any).gpuCullInstances?.(view, shadowCamera, true);
             }
+        }
+        if (system?.culledCamera) {
+            cull = system.viewFor(shadowCamera);
+            cull.execute(shadowCamera);
         }
         state.camera3D = shadowCamera;
         state.gpuCull = cull;
@@ -324,7 +326,7 @@ export class ShadowPass extends RenderGraphPass {
         if (cull && render.gpuCullBundles !== false) {
             let lists = this._drawLists.get(state);
             if (!lists || lists[0].system !== cull) {
-                this._drawLists.set(state, lists = [new GPUCullDrawList(cull, this._passType), new GPUCullDrawList(cull, this._passType)]);
+                this._drawLists.set(state, lists = [GPUCullAccess.drawList(view, cull, this._passType), GPUCullAccess.drawList(view, cull, this._passType)]);
             }
             const which = nodes === this._transparentNodes ? 1 : 0;
             const listKey = (this.layerMask & (shadowCamera.cullingMask ?? VisibleLayer.All)) >>> 0;

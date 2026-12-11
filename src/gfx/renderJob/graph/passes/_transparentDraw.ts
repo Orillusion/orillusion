@@ -14,7 +14,7 @@ import { ClusterLightingBuffer } from '../../passRenderer/cluster/ClusterLightin
 import { RenderContext } from '../../passRenderer/RenderContext';
 import { PassType } from '../../passRenderer/state/PassType';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
-import { GPUCullPass } from './GPUCullPass';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
 import { buildTrBundles, preInitPassPipelines } from './_helpers';
 
 /** True for a material that refracts (`transmissionFactor > 0`); the transmission partition tests a node's first material. */
@@ -282,7 +282,7 @@ export function drawSortedTransparent(
     gpu.bindCamera(encoder, camera);
     if (transparentList && transparentList.length > 0) {
         // Transparent nodes have draw slots too (GPUCullPass syncs both lists).
-        state.renderContext.gpuCull = GPUCullPass.systemOf(view);
+        state.renderContext.gpuCull = GPUCullAccess.systemOf(view);
         drawNodes(
             view,
             state.renderContext,

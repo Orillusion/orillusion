@@ -12,8 +12,8 @@ import { RendererPassState } from '../../passRenderer/state/RendererPassState';
 import { VisibleLayer } from '../../config/VisibleLayer';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { RenderGraphRenderTarget } from '../RenderGraphRenderTarget';
-import { GPUCullPass } from './GPUCullPass';
-import { GPUCullDrawList } from '../../cull/GPUCullDrawList';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
+import type { GPUCullDrawList } from '../../cull/GPUCullDrawList';
 import { buildOpBundles, preInitPassPipelines } from './_helpers';
 
 /**
@@ -136,10 +136,10 @@ export class PreDepthPass extends RenderGraphPass {
 
         // With `setting.render.gpuCull` the prepass draws from the same
         // indirect commands as ColorPass, so a culled mesh costs nothing here either.
-        const gpuCull = GPUCullPass.systemOf(view);
+        const gpuCull = GPUCullAccess.systemOf(view);
         passState.gpuCull = gpuCull;
         if (gpuCull && view.engine3D.setting.render.gpuCullBundles !== false) {
-            if (this._drawList?.system !== gpuCull) this._drawList = new GPUCullDrawList(gpuCull, this._passType);
+            if (this._drawList?.system !== gpuCull) this._drawList = GPUCullAccess.drawList(view, gpuCull, this._passType);
             view.engine3D.context3D.gpuContext.bindCamera(encoder, camera);
             this._drawList.draw(view, encoder, passState, layered.opaque, (this.layerMask & (camera?.cullingMask ?? VisibleLayer.All)) >>> 0);
         } else {

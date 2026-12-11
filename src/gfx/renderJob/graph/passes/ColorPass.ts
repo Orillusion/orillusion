@@ -10,14 +10,14 @@ import { BeginPassOptions, RenderGraphRenderTarget } from '../RenderGraphRenderT
 import { buildOpBundles, dependOnIfRegistered } from './_helpers';
 import { ClusterLightingPass, CLUSTER_LIGHTING_BUFFER } from './ClusterLightingPass';
 import { MAIN_COLOR_RT } from './GBufferResourcePass';
-import { GPUCullPass } from './GPUCullPass';
-import { GPUCullSystem } from '../../cull/GPUCullSystem';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
+import type { GPUCullSystem } from '../../cull/GPUCullSystem';
 import { MAIN_SHADOW_MAP } from './ShadowPass';
 import { POINT_SHADOW_CUBE_ARRAY } from './PointShadowPass';
 import { REFLECTION_CUBE_MAP } from './ReflectionPass';
 import { DDGI_DEPTH_MAP, DDGI_IRRADIANCE_MAP } from './GIPass';
 import { drawNodesEncoder, hasTransmission, TRANSPARENT_DRAW_CTX, TransparentDrawContext } from './_transparentDraw';
-import { GPUCullDrawFilter, GPUCullDrawList } from '../../cull/GPUCullDrawList';
+import type { GPUCullDrawFilter, GPUCullDrawList } from '../../cull/GPUCullDrawList';
 import { preInitPassPipelines } from './_helpers';
 
 /** The opaque half leaves refracting materials to TransmissionOpaquePass. */
@@ -197,7 +197,7 @@ export class ColorPass extends RenderGraphPass {
             passState.gpuCull = gpuCull;
             if (gpuCull && view.engine3D.setting.render.gpuCullBundles !== false) {
                 // The slots' draws repeat frame after frame: replay them from bundles.
-                if (this._drawList?.system !== gpuCull) this._drawList = new GPUCullDrawList(gpuCull, this._passType);
+                if (this._drawList?.system !== gpuCull) this._drawList = GPUCullAccess.drawList(view, gpuCull, this._passType);
                 preInitPassPipelines(view, this._passType, passState, cluster);
                 this._drawList.draw(view, encoder, passState, layered.opaque, this._listKey(view), cluster, OPAQUE_FILTER);
             } else {
@@ -229,7 +229,7 @@ export class ColorPass extends RenderGraphPass {
      *  {@link GPUCullPass}, else null. Override to return null to keep a
      *  ColorPass variant on direct draws. */
     protected _getGPUCull(view: View3D): GPUCullSystem | null {
-        return GPUCullPass.systemOf(view);
+        return GPUCullAccess.systemOf(view);
     }
 
     protected _getCluster(view: View3D): ClusterLightingBuffer | undefined {

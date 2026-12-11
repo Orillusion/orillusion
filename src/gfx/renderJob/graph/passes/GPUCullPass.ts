@@ -1,7 +1,9 @@
 import { View3D } from '../../../../core/View3D';
 import { EntityCollect } from '../../collect/EntityCollect';
 import { RTResourceMap } from '../../frame/RTResourceMap';
-import { GPUCullSystem } from '../../cull/GPUCullSystem';
+import { GPUCullDraws, GPUCullSystem } from '../../cull/GPUCullSystem';
+import { GPUCullDrawList } from '../../cull/GPUCullDrawList';
+import type { PassType } from '../../passRenderer/state/PassType';
 import { GPUCullView } from '../../cull/GPUCullView';
 import { Camera3D } from '../../../../core/Camera3D';
 import type { RenderNode } from '../../../../components/renderer/RenderNode';
@@ -56,15 +58,27 @@ export class GPUCullPass extends RenderGraphPass {
      * compute pass of its own.
      */
     public static cullFor(view: View3D, camera: Camera3D): GPUCullView | null {
-        const pass = view.renderGraph?.getPass<GPUCullPass>('GPUCullPass');
-        const system = pass?.system;
-        if (!system?.culledCamera) return null;
+        return view.renderGraph?.getPass<GPUCullPass>('GPUCullPass')?.cullFor(view, camera) ?? null;
+    }
+
+    /** {@link GPUCullPass.cullFor} of this pass's view. */
+    public cullFor(view: View3D, camera: Camera3D): GPUCullView | null {
+        const pass: GPUCullPass = this;
+        const system = pass._system;
+        if (!system) return null;
+        // Instanced groups cull their own instances; like the slots, by the side planes.
+        // They do so in a scene that has no slot at all, too.
+        for (const node of pass._instanced) (node as any).gpuCullInstances(view, camera, true);
+        if (!system.culledCamera) return null;
         const cull = system.viewFor(camera);
         cull.execute(camera);
         if (!cull.culledCamera) return null;
-        // Instanced groups cull their own instances; like the slots, by the side planes.
-        for (const node of pass._instanced) (node as any).gpuCullInstances(view, camera, true);
         return cull;
+    }
+
+    /** A list of cached draws from this pass's culled commands. */
+    public drawList(draws: GPUCullDraws, passType: PassType): GPUCullDrawList {
+        return new GPUCullDrawList(draws, passType);
     }
 
     public setup(b: RenderGraphBuilder): void {

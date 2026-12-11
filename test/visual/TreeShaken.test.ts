@@ -48,6 +48,7 @@ await test('tree-shaken bundle: the prefab loader registers every built-in compo
 // the application uses the component.
 const OPTIONAL = ['WaterSimulationPass', 'CausticsPass', 'SceneLinearDepthPass', 'UnderwaterPass', 'FluidPass', 'DecalShadowVolumePass', 'GIPass'];
 // Order-independent transparency has no component; its passes are fetched by Engine3D.init.
+const CULL = ['GPUCullPass'];
 const OIT = ['TransparentOITPass', 'TransparentDualDepthPeelingPass', 'TransparentResolvePass', 'TransparentDualDepthPeelingResolvePass'];
 async function passesWithOptionalSettings(bundle: any, setting: any = { render: { water: true, fluid: true, decals: true }, gi: { enable: true } }, afterInit?: (engine: any) => void): Promise<string[]> {
     const canvas = document.createElement('canvas');
@@ -65,7 +66,7 @@ async function passesWithOptionalSettings(bundle: any, setting: any = { render: 
         engine.startRenderView(view);
         await settle(engine, 5);                    // renders without errors either way
         const graph = engine.getRenderJob(view).graph;
-        return [...OPTIONAL, ...OIT].filter(name => !!graph.getPass(name));
+        return [...OPTIONAL, ...OIT, ...CULL].filter(name => !!graph.getPass(name));
     } finally {
         engine.dispose();
         canvas.remove();
@@ -87,6 +88,10 @@ await test('tree-shaken bundle that uses the water / fluid / decal / GI componen
 await test('tree-shaken bundle: Engine3D.init fetches the OIT passes when useOIT is set', async () => {
     expect((await passesWithOptionalSettings(shaken, { render: { useOIT: true } })).join()).tobe(OIT.join());
     expect((await passesWithOptionalSettings(shaken, {})).join()).tobe('');
+})
+
+await test('tree-shaken bundle: Engine3D.init fetches the GPU cull passes when gpuCull is set', async () => {
+    expect((await passesWithOptionalSettings(shaken, { render: { gpuCull: true } })).join()).tobe(CULL.join());
 })
 
 await test('useOIT switched on after Engine3D.init: the job renders without the OIT passes instead of failing', async () => {

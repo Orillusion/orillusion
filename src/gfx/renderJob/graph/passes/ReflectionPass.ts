@@ -20,7 +20,7 @@ import { RendererMask } from '../../passRenderer/state/RendererMask';
 import { RendererPassState } from '../../passRenderer/state/RendererPassState';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { ClusterLightingPass } from './ClusterLightingPass';
-import { GPUCullPass } from './GPUCullPass';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
 import { dependOnIfRegistered, preInitPassPipelines } from './_helpers';
 
 /**
@@ -166,7 +166,7 @@ export class ReflectionPass extends RenderGraphPass {
             const culled = faces.map(camera => {
                 camera.onUpdate();
                 camera.transform.updateWorldMatrix(true);
-                return GPUCullPass.cullFor(view, camera);
+                return GPUCullAccess.cullFor(view, camera);
             });
             this._renderContext.beginOpaqueRenderPass();
             const encoder = this._renderContext.encoder;

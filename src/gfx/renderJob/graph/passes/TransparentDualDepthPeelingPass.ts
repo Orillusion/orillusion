@@ -1,4 +1,4 @@
-import { GPUCullPass } from './GPUCullPass';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
 import { RenderTexture } from '../../../../textures/RenderTexture';
 import { Context3D } from '../../../graphics/webGpu/Context3D';
 import { GPUTextureFormat } from '../../../graphics/webGpu/WebGPUConst';
@@ -143,7 +143,7 @@ export class TransparentDualDepthPeelingPass extends RenderGraphPass {
         const encoder = gpu.beginRenderPass(command, passState);
 
         gpu.bindCamera(encoder, camera);
-        passState.gpuCull = GPUCullPass.systemOf(view);
+        passState.gpuCull = GPUCullAccess.systemOf(view);
         for (const node of transparents) {
             const mat = node.materials?.[0];
             if (!mat || mat.oitMode !== 'depth-peel') continue;

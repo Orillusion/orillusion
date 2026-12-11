@@ -18,7 +18,7 @@ import { RTFrame } from '../../frame/RTFrame';
 import { OcclusionSystem } from '../../occlusion/OcclusionSystem';
 import { RenderContext } from '../../passRenderer/RenderContext';
 import { PassType } from '../../passRenderer/state/PassType';
-import { GPUCullPass } from './GPUCullPass';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { dependOnIfRegistered, preInitPassPipelines } from './_helpers';
 
@@ -198,7 +198,7 @@ export class PointShadowPass extends RenderGraphPass {
         shadowCamera.onUpdate();
         shadowCamera.transform.updateWorldMatrix(true);
         // With `setting.render.gpuCull`: the slots culled for this face's camera.
-        renderContext.gpuCull = GPUCullPass.cullFor(view, shadowCamera);
+        renderContext.gpuCull = GPUCullAccess.cullFor(view, shadowCamera);
         renderContext.gpuCullCamera = shadowCamera;
 
         renderContext.beginOpaqueRenderPass();

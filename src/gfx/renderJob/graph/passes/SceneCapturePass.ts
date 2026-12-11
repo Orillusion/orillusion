@@ -8,7 +8,7 @@ import { OcclusionSystem } from '../../occlusion/OcclusionSystem';
 import { ClusterLightingBuffer } from '../../passRenderer/cluster/ClusterLightingBuffer';
 import { RenderContext } from '../../passRenderer/RenderContext';
 import { PassType } from '../../passRenderer/state/PassType';
-import { GPUCullPass } from './GPUCullPass';
+import { GPUCullAccess } from '../../cull/GPUCullAccess';
 import { REFLECTION_CUBE_MAP } from './ReflectionPass';
 import { RenderGraphBuilder, RenderGraphPass, RenderGraphPassContext } from '../RenderGraphPass';
 import { ClusterLightingPass } from './ClusterLightingPass';
@@ -147,7 +147,7 @@ export class SceneCapturePass extends RenderGraphPass {
         renderContext.gpu = gpu;
         renderContext.clean();
         // With `setting.render.gpuCull`: the slots culled for the capture camera.
-        renderContext.gpuCull = GPUCullPass.cullFor(view, camera);
+        renderContext.gpuCull = GPUCullAccess.cullFor(view, camera);
         renderContext.gpuCullCamera = camera;
         renderContext.beginOpaqueRenderPass();
         const opaqueEncoder = renderContext.encoder;

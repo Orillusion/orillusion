@@ -19,7 +19,7 @@ import { GeometryBase } from '../core/geometry/GeometryBase';
 import { LitMaterial } from '../materials/LitMaterial';
 import { Context3D } from '../gfx/graphics/webGpu/Context3D';
 import { TextureAtlas } from './TextureAtlas';
-import { KTX2Loader, KTX2Texture } from '../loader/parser/ktx2/KTX2Loader';
+import type { KTX2Texture } from '../loader/parser/ktx2/KTX2Loader';
 import { CompressedTexture2D } from '../textures/CompressedTexture2D';
 
 /**
@@ -306,6 +306,8 @@ export class Res {
             return this._texturePool.get(cacheKey) as KTX2Texture;
         }
         if (loaderFunctions?.onUrl) url = await loaderFunctions.onUrl(url);
+        // The loader and its transcoder are fetched with the first KTX2 texture.
+        const { KTX2Loader } = await import('../loader/parser/ktx2/KTX2Loader');
         const texture = await KTX2Loader.load(url, this._ctx, colorSpace, loaderFunctions?.headers);
         this._texturePool.set(cacheKey, texture);
         return texture;

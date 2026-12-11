@@ -2,8 +2,6 @@ import { View3D } from '../../../core/View3D';
 import { ClusterLightingPass } from '../graph/passes/ClusterLightingPass';
 import { ColorPass } from '../graph/passes/ColorPass';
 import { GBufferResourcePass } from '../graph/passes/GBufferResourcePass';
-import { GPUCullPass } from '../graph/passes/GPUCullPass';
-import { GPUCullLatePass } from '../graph/passes/GPUCullLatePass';
 import { GUIPass } from '../graph/passes/GUIPass';
 import { HiZPass } from '../graph/passes/HiZPass';
 import { MotionVectorPass } from '../graph/passes/MotionVectorPass';
@@ -38,6 +36,16 @@ OptionalPasses.lazy('useOIT', async () => {
     };
 });
 
+// GPU culling likewise: the cull system, its compute shaders and the cached
+// draw lists are fetched when `setting.render.gpuCull` is on.
+OptionalPasses.lazy('gpuCull', async () => {
+    const [cull, late] = await Promise.all([
+        import('../graph/passes/GPUCullPass'),
+        import('../graph/passes/GPUCullLatePass'),
+    ]);
+    return { GPUCullPass: cull.GPUCullPass, GPUCullLatePass: late.GPUCullLatePass };
+});
+
 /**
  * Forward+ rendering job — the engine's default. Composes the
  * standard pass set on construction:
@@ -60,6 +68,7 @@ export class ForwardRendererJob extends RendererJob {
      */
     public static async preload(setting: EngineSetting): Promise<void> {
         if ((setting.render as any).useOIT) await OptionalPasses.load('useOIT');
+        if ((setting.render as any).gpuCull) await OptionalPasses.load('gpuCull');
     }
 
     constructor(view: View3D) {
@@ -72,7 +81,8 @@ export class ForwardRendererJob extends RendererJob {
         if (setting.gi.enable && !gi) setting.gi.enable = false;
         const oit = (setting.render as any).useOIT ? OptionalPasses.get('useOIT') : null;
         const useOIT = !!oit;
-        const useGPUCull = !!(setting.render as any).gpuCull;
+        const cull = (setting.render as any).gpuCull ? OptionalPasses.get('gpuCull') : null;
+        const useGPUCull = !!cull;
         const useDecals = !!(setting.render as any).decals;
         // Opt-in features bring their own passes (see OptionalPasses): they
         // are registered by the feature's component, and absent from an
@@ -101,7 +111,7 @@ export class ForwardRendererJob extends RendererJob {
         this.graph.add(MotionVectorPass);
 
         if (useGPUCull) {
-            this.graph.add(GPUCullPass);
+            this.graph.add(cull.GPUCullPass);
         }
 
         // Shadow maps. Both passes register unconditionally; per-light
@@ -172,7 +182,7 @@ export class ForwardRendererJob extends RendererJob {
         // Occlusion culling tests against the previous frame; this draws the
         // meshes that turn out to be in view in this one (see GPUCullLatePass).
         if (useGPUCull && setting.render.gpuCullOcclusion && !setting.render.useLogDepth) {
-            this.graph.add(GPUCullLatePass);
+            this.graph.add(cull.GPUCullLatePass);
         }
 
         // Transmission split: opaque-with-transmission deferred to
