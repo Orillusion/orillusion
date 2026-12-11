@@ -1,6 +1,6 @@
 import { test, expect, end } from '../util'
 import {
-    BoxGeometry, Camera3D, CameraUtil, Color, DirectLight, Engine3D, InstanceDrawComponent, LitMaterial, MeshRenderer, Object3D, RenderNode, Scene3D, Vector3, View3D,
+    BoxGeometry, Camera3D, CameraUtil, Color, DirectLight, Engine3D, GeometryBase, InstanceDrawComponent, LitMaterial, MeshRenderer, Object3D, RenderNode, Scene3D, UnLitMaterial, Vector3, VertexAttributeName, View3D,
 } from '@orillusion/core';
 import { Baseline, captureGrid, compareGrids, createVisualEngine, settle } from '../visual/VisualHarness';
 import { buildSkinnedDemoGLB } from '@samples/utils/GLBBuilder';
@@ -114,6 +114,95 @@ await test('a disposed engine leaves no skinned mesh waiting for a cull system',
         URL.revokeObjectURL(url);
     }
     expect(RenderNode._cullBoundSources.size).tobe(before);
+})
+
+/** Squares facing +z side by side, one sub-geometry each. */
+function squares(count: number): GeometryBase {
+    const geo = new GeometryBase();
+    const pos: number[] = [], nrm: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (let i = 0; i < count; i++) {
+        const b = i * 4, x = i * 1.2;
+        pos.push(x, 0, 0, x + 1, 0, 0, x + 1, 1, 0, x, 1, 0);
+        nrm.push(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1);
+        uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+        idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    geo.setAttribute(VertexAttributeName.position, new Float32Array(pos));
+    geo.setAttribute(VertexAttributeName.normal, new Float32Array(nrm));
+    geo.setAttribute(VertexAttributeName.uv, new Float32Array(uv));
+    geo.setIndices(new Uint16Array(idx));
+    for (let i = 0; i < count; i++) geo.addSubGeometry({ indexStart: i * 6, indexCount: 6, vertexStart: 0, vertexCount: 0, firstStart: 0, index: i, topology: 0 });
+    return geo;
+}
+
+/**
+ * Rows of meshes of one, two and three draws; the first of each row is switched off for a
+ * while and on again, and at the end one mesh gets a third square. Returns the pictures
+ * after each step.
+ */
+async function shuffled(render: any): Promise<{ shots: Baseline[]; errors: string[] }> {
+    const engine: Engine3D = await createVisualEngine({ render });
+    const errors: string[] = [];
+    (engine.context3D.device as any).addEventListener('uncapturederror', (e: any) => errors.push(String(e.error.message).slice(0, 300).replace(/[=?&;]/g, ' ')));
+    try {
+        const scene = new Scene3D();
+        const camera = CameraUtil.createCamera3DObject(scene, 'camera');
+        camera.perspective(50, 320 / 180, 0.1, 100);
+        camera.lookAt(new Vector3(0, 0, 14), new Vector3(0, 0, 0));
+        const view = new View3D();
+        view.scene = scene; view.camera = camera;
+        const colours = [new Color(0.9, 0.2, 0.2, 1), new Color(0.2, 0.9, 0.2, 1), new Color(0.2, 0.3, 0.9, 1)];
+        const materials = colours.map(c => { const m = new UnLitMaterial(engine.context3D); m.baseColor = c; return m; });
+        const firsts: Object3D[] = [];
+        const twos: MeshRenderer[] = [];
+        for (let row = 0; row < 4; row++) {
+            let x = -8;
+            for (const [k, draws] of [1, 2, 1, 3, 2, 1].entries()) {
+                const o = new Object3D();
+                const mr = o.addComponent(MeshRenderer);
+                mr.geometry = squares(draws);
+                mr.materials = materials.slice(0, draws);
+                o.x = x; o.y = row * 1.6 - 3.2;
+                x += draws * 1.2 + 0.5;
+                scene.addChild(o);
+                if (k === 0) firsts.push(o);
+                if (draws === 2) twos.push(mr);
+            }
+        }
+        engine.startRenderView(view);
+        const shots: Baseline[] = [];
+        const shot = async () => { await settle(engine, 8); shots.push(await captureGrid(engine, view, 64, 36)); };
+        await shot();
+        for (const o of firsts) o.transform.enable = false;
+        await shot();
+        for (const o of firsts) o.transform.enable = true;
+        await shot();
+        for (const o of firsts) scene.removeChild(o);
+        await shot();
+        for (const o of firsts) scene.addChild(o);
+        await shot();
+        // A geometry that is being drawn gains a sub-geometry (and its renderer a material for it).
+        const grown = twos[0], geometry = grown.geometry, wide = squares(3);
+        for (const name of [VertexAttributeName.position, VertexAttributeName.normal, VertexAttributeName.uv]) void name;
+        grown.geometry = wide;
+        grown.materials = materials.slice(0, 3);
+        await shot();
+        void geometry;
+        return { shots, errors };
+    } finally {
+        engine.dispose();
+    }
+}
+
+await test('meshes of several draws keep their own box and matrix while others come and go', async () => {
+    const plain = await shuffled({}), culled = await shuffled({ gpuCull: true });
+    if (culled.errors.length) throw new Error(`with culling: ${culled.errors[0]}`);
+    const steps = ['at first', 'first meshes hidden', 'shown again', 'removed', 'added back', 'a mesh with a third square'];
+    if (compareGrids(plain.shots[0], plain.shots[1]).max < 0.1) throw new Error('hiding the first meshes changed nothing');
+    for (let i = 0; i < steps.length; i++) {
+        const d = compareGrids(plain.shots[i], culled.shots[i]);
+        if (d.max > 0.02) throw new Error(`${steps[i]}: differs from full draws, max ${d.max.toFixed(4)} at ${d.worstCell}`);
+    }
 })
 
 setTimeout(end, 500)

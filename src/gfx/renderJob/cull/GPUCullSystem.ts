@@ -183,7 +183,7 @@ export class GPUCullSystem implements GPUCullDraws {
 
     /** Number of draw calls {@link RenderNode.renderPass2} issues for a node, one slot each. */
     private static drawsOf(node: RenderNode): number {
-        return Math.max(node.materials?.length ?? 0, node.geometry.subGeometries.length);
+        return Math.max(node.materials?.length ?? 0, node.geometry?.subGeometries.length ?? 0);
     }
 
     /**
@@ -241,6 +241,8 @@ export class GPUCullSystem implements GPUCullDraws {
     private readonly _seenFlags: number[] = [];
     private readonly _seenLayers: number[] = [];
     private readonly _seenDraws: number[] = [];
+    /** Slots each node took in the last full pass. */
+    private readonly _seenCounts: number[] = [];
     /** The nodes of each entity in the lists. */
     private readonly _entityNodes = new Map<Entity, RenderNode | RenderNode[]>();
     private readonly _restage: RenderNode[] = [];
@@ -281,7 +283,9 @@ export class GPUCullSystem implements GPUCullDraws {
                 const node = list[n];
                 const own = node.materials;
                 if (node !== nodes[k] || node.geometry !== geometries[k] || own !== materials[k]
-                    || GPUCullSystem.nodeFlags(node) !== flags[k] || node.visibleLayer !== layers[k]) return false;
+                    || GPUCullSystem.nodeFlags(node) !== flags[k] || node.visibleLayer !== layers[k]
+                    // a geometry that gained or lost a sub-geometry needs other slots, not only other arguments
+                    || GPUCullSystem.drawsOf(node) !== this._seenCounts[k]) return false;
                 if (own) {
                     const seen: any = items[k];
                     if (own.length <= 1) {
@@ -332,6 +336,13 @@ export class GPUCullSystem implements GPUCullDraws {
         this._structureChanged = false;
         const seenNodes = this._seenNodes, entityNodes = this._entityNodes;
         entityNodes.clear();
+        // Every slot is staged anew: what a slot held before says nothing once the slots
+        // are handed out again (a node of several draws writes slots it is not noted in).
+        this._slotNodes.length = this._slotBoundVersions.length = this._slotDraws.length = 0;
+        // The views of cameras that are gone (a light or a capture that was destroyed).
+        if (this._views.size) this._views.forEach((view, key) => {
+            if ((key as any).isDestroyed) { view.destroy(); this._views.delete(key); }
+        });
 
         let count = 0, k = 0;
         for (const list of lists) {
@@ -358,6 +369,7 @@ export class GPUCullSystem implements GPUCullDraws {
                 this._seenFlags[k] = GPUCullSystem.nodeFlags(node);
                 this._seenLayers[k] = node.visibleLayer;
                 this._seenDraws[k] = GPUCullSystem.drawKey(node);
+                this._seenCounts[k] = GPUCullSystem.drawsOf(node);
                 node._gpuCullDrawn = drawn;
                 const entity = node.object3D;
                 if (entity && !again) {
@@ -376,7 +388,7 @@ export class GPUCullSystem implements GPUCullDraws {
             }
         }
         seenNodes.length = this._seenGeometries.length = this._seenMaterials.length = this._seenMaterialItems.length = k;
-        this._seenFlags.length = this._seenLayers.length = this._seenDraws.length = k;
+        this._seenFlags.length = this._seenLayers.length = this._seenDraws.length = this._seenCounts.length = k;
         this._slotCount = count;
         if (this._structureAt !== this._structure.length) {
             this._structure.length = this._structureAt;
