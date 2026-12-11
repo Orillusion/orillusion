@@ -266,6 +266,13 @@ class AtmosphericTexture extends VirtualTexture {
         gpuContext.endCommandEncoder(command);
         return this;
     }
+
+    /** The kernel listens to the canvas's resize: let go of it before the texture it writes. */
+    public destroy(force?: boolean): void {
+        this._computeShader?.destroy();
+        this._uniformBuffer?.destroy();
+        super.destroy(force);
+    }
 }
 
 /**

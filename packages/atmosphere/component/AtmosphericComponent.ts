@@ -1,6 +1,6 @@
 import { AtmosphericScatteringSky, AtmosphericScatteringSkySetting } from "../textures/AtmosphericScatteringSky";
 import { SkyRenderer } from "../renderer/SkyRenderer";
-import { Context3D, Transform } from "@orillusion/core";
+import { Context3D, Texture, Transform } from "@orillusion/core";
 
 class HistoryData {
     public rotateX: number;
@@ -71,6 +71,19 @@ export class AtmosphericComponent extends SkyRenderer {
             // Null restores the lazy defaultSky fallback in Scene3D.envMap.
             scene.envMap = null;
         }
+    }
+
+    /**
+     * What the dome shows. `scene.envMap = texture` hands every sky its texture; with
+     * {@link useAsEnvMap} off the environment map is the application's business and the
+     * dome keeps the atmosphere.
+     */
+    public get map(): Texture {
+        return super.map;
+    }
+    public set map(texture: Texture) {
+        if (!this._useAsEnvMap && this._atmosphericScatteringSky && texture !== this._atmosphericScatteringSky) return;
+        super.map = texture;
     }
 
     /** The baked sky texture and its LUT chain. Null until the component has

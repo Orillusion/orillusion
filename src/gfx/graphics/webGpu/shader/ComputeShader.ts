@@ -283,13 +283,29 @@ export class ComputeShader extends ShaderPassBase {
             this.genGroups(i, this._groupsShaderReflectionVarInfos);
         }
 
-        this._boundCtx!.addEventListener(CResizeEvent.RESIZE, (e) => {
+        this._resizeCtx?.removeEventListener(CResizeEvent.RESIZE, this._onResize, this);
+        this._onResize = () => {
             for (let i = 0; i < shaderReflection.groups.length; ++i) {
                 let srvs = shaderReflection.groups[i];
                 this._groupsShaderReflectionVarInfos[i] = srvs;
                 this.genGroups(i, this._groupsShaderReflectionVarInfos, true);
             }
-        }, this);
+        };
+        this._resizeCtx = this._boundCtx!;
+        this._resizeCtx.addEventListener(CResizeEvent.RESIZE, this._onResize, this);
+    }
+
+    private _onResize: (() => void) | null = null;
+    private _resizeCtx: import('../Context3D').Context3D | null = null;
+
+    /**
+     * Stop following the canvas: the shader rebuilds its bind groups at every resize, and
+     * would keep doing so, with whatever it was given, after its owner is gone.
+     */
+    public destroy(): void {
+        if (this._resizeCtx && this._onResize) this._resizeCtx.removeEventListener(CResizeEvent.RESIZE, this._onResize, this);
+        this._resizeCtx = null;
+        this._onResize = null;
     }
 
     protected preCompileShader(shader: string) {
