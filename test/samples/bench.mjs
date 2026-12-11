@@ -33,6 +33,9 @@ const CASES = [
     ['20 000 meshes, GPU culling, draws recorded every frame', './benchmark/Sample_GPUCull.ts', 'gpuCull=1&bundles=0'],
     ['20 000 meshes behind walls, CPU culling', './benchmark/Sample_GPUCull.ts', 'gpuCull=0&walls=1'],
     ['20 000 meshes behind walls, GPU culling with occlusion', './benchmark/Sample_GPUCull.ts', 'gpuCull=1&occlusion=1'],
+    ['cluster LOD, 10 000 instances of a million triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=10000&nu=1024'],
+    ['cluster LOD, 2 500 instances of 130 000 triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=2500&nu=362'],
+    ['no LOD, 2 500 instances of 130 000 triangles', './benchmark/Sample_ClusterLOD.ts', 'mode=instanced&instances=2500&nu=362'],
     ['draw calls', './benchmark/Sample_drawCall.ts', ''],
     ['instanced draw calls', './benchmark/Sample_InstancedrawCall.ts', ''],
     ['instanced draw calls 2', './benchmark/Sample_InstancedrawCall2.ts', ''],
@@ -50,17 +53,23 @@ async function run() {
     for (const [name, target, query] of CASES) {
         const win = new BrowserWindow({ width: 1280, height: 720, webPreferences: { backgroundThrottling: false } })
         await win.loadURL(`${HOST}/test/samples/sample.html?target=${encodeURIComponent(target)}${query ? '&' + query : ''}`).catch(() => { })
+        // A sample that prepares for long (builds a model) says when it is done.
+        for (let waited = 0; waited < 240; waited++) {
+            const ready = await win.webContents.executeJavaScript('window.__benchReady !== false').catch(() => true)
+            if (ready) break
+            await sleep(1000)
+        }
         await sleep(WARMUP * 1000)
         const measure = `new Promise(resolve => {
             const times = []; let last = performance.now(); const until = last + ${SECONDS * 1000};
             const tick = now => { times.push(now - last); last = now; if (now < until) requestAnimationFrame(tick); else {
                 times.sort((a, b) => a - b); const n = times.length;
-                resolve({ frames: n, mean: times.reduce((a, b) => a + b, 0) / n, median: times[n >> 1], p95: times[Math.floor(n * 0.95)], errors: window.__errors })
+                resolve({ frames: n, mean: times.reduce((a, b) => a + b, 0) / n, median: times[n >> 1], p95: times[Math.floor(n * 0.95)], errors: window.__errors, note: window.__benchNote })
             } };
             requestAnimationFrame(tick)
         })`
         const r = await Promise.race([win.webContents.executeJavaScript(measure).catch(e => ({ error: String(e) })), sleep((SECONDS + 30) * 1000).then(() => ({ error: 'no answer' }))])
-        const row = { case: name, ...(r.error ? { error: r.error } : { 'mean ms': +r.mean.toFixed(2), 'median ms': +r.median.toFixed(2), 'p95 ms': +r.p95.toFixed(2), fps: +(1000 / r.mean).toFixed(1), errors: r.errors.length }) }
+        const row = { case: name, ...(r.error ? { error: r.error } : { 'mean ms': +r.mean.toFixed(2), 'median ms': +r.median.toFixed(2), 'p95 ms': +r.p95.toFixed(2), fps: +(1000 / r.mean).toFixed(1), errors: r.errors.length, ...(r.note ? { note: r.note } : {}) }) }
         results.push(row)
         console.log(JSON.stringify(row))
         win.destroy()
