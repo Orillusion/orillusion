@@ -223,7 +223,8 @@ export class GeometryVertexBuffer {
             if (!vertexInfo) {
                 vertexInfo = {
                     attribute: attributeInfo.name,
-                    data: new Float32Array(attributeInfo.size * this.vertexCount)
+                    data: new Float32Array(attributeInfo.size * this.vertexCount),
+                    filled: true
                 }
                 vertexDataInfos.set(attributeInfo.name, vertexInfo);
             }
@@ -286,7 +287,8 @@ export class GeometryVertexBuffer {
             if (!vertexDataInfos.get(attributeInfo.name)) {
                 vertexDataInfos.set(attributeInfo.name, {
                     attribute: attributeInfo.name,
-                    data: new Float32Array(size * this.vertexCount)
+                    data: new Float32Array(size * this.vertexCount),
+                    filled: true
                 });
             }
         }
@@ -364,7 +366,8 @@ export class GeometryVertexBuffer {
             if (!vertexInfo) {
                 vertexInfo = {
                     attribute: attributeInfo.name,
-                    data: new Float32Array(attributeInfo.size * this.vertexCount)
+                    data: new Float32Array(attributeInfo.size * this.vertexCount),
+                    filled: true
                 }
                 vertexDataInfos.set(attributeInfo.name, vertexInfo);
             }

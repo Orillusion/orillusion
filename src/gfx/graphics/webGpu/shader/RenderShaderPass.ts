@@ -752,7 +752,11 @@ export class RenderShaderPass extends ShaderPassBase {
                 if (!this._bufferDic.has(info.varName)) {
                     console.error(`not set ${info.varName} buffer`);
                 }
-                let visibility = this._bufferDic.get(info.varName).visibility;
+                // Only the stages that read it: each stage may bind 8 storage buffers on a
+                // device that offers no more, and a lit mesh that is skinned and morphed
+                // has 9 between its vertex stage (matrices, skeleton, morph weights) and
+                // its fragment stage (lights, clusters, probes).
+                let visibility = this._stageVisibility(info.varName, this._bufferDic.get(info.varName).visibility);
                 let entry: GPUBindGroupLayoutEntry = {
                     binding: info.binding,
                     visibility: visibility,
@@ -1201,8 +1205,8 @@ export class RenderShaderPass extends ShaderPassBase {
     }
 
     /**
-     * Restrict a texture/sampler binding's visibility to the stages that
-     * actually declare it. Textures default to VERTEX | FRAGMENT | COMPUTE,
+     * Restrict a texture, sampler or storage buffer binding's visibility to the
+     * stages that actually declare it. Textures default to VERTEX | FRAGMENT | COMPUTE,
      * so every fragment-only map also counted against the vertex stage's
      * `maxSampledTexturesPerShaderStage` (16): a PBR material with the base
      * maps plus the KHR extension maps reached 17 and the layout failed.
@@ -1290,7 +1294,8 @@ export class RenderShaderPass extends ShaderPassBase {
     private preDefine(geometry: GeometryBase) {
         // this.vertexAttributes = "" ;
         // check geometry vertex attributes
-        let useSecondUV = geometry.hasAttribute(VertexAttributeName.TEXCOORD_1);
+        // A set the geometry was given, not the zeros that stand in for a missing one.
+        let useSecondUV = geometry.hasAttribute(VertexAttributeName.TEXCOORD_1) && !geometry.getAttribute(VertexAttributeName.TEXCOORD_1).filled;
 
         let isSkeleton = geometry.hasAttribute(VertexAttributeName.joints0);
 
