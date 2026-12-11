@@ -98,6 +98,17 @@ export class MotionBlurPost extends PostBase {
     /** The view-projection of the last rendered frame. */
     public get currViewProj(): Matrix4 { return this._currViewProj; }
 
+    public destroy(force?: boolean) {
+        // Made outside the maps PostBase releases.
+        this.outTexture?.destroy(true);
+        this._data?.destroy();
+        this.outTexture = null;
+        this._data = null;
+        this._compute?.destroy();
+        this._compute = null;
+        super.destroy(force);
+    }
+
     private _create(view: View3D) {
         const ctx = this._boundCtx!;
         const [w, h] = ctx.presentationSize;

@@ -113,6 +113,11 @@ export class ColorGradingPost extends PostBase {
      */
     public get lut(): Texture | null { return this._lut; }
     public set lut(tex: Texture | null) {
+        // A LUT this effect built itself (setLUTFromFunction) goes with its replacement.
+        if (this._ownLut && this._ownLut !== tex) {
+            this._ownLut.destroy(true);
+            this._ownLut = null;
+        }
         this._lut = tex;
         this._lutSize = tex ? tex.height : 0;
         if (tex) {
@@ -134,7 +139,16 @@ export class ColorGradingPost extends PostBase {
         const tex = new Uint8ArrayTexture();
         tex.create(lut.width, lut.height, lut.data, false, this._boundCtx ?? undefined);
         this.lut = tex;
+        this._ownLut = tex;
         return lut;
+    }
+
+    private _ownLut: Texture | null = null;
+
+    public destroy(force?: boolean) {
+        this._ownLut?.destroy(true);
+        this._ownLut = this._lut = null;
+        super.destroy(force);
     }
 
     private _lutOrDefault(): Texture {

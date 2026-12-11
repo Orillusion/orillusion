@@ -150,6 +150,8 @@ export class FluidPass extends RenderGraphPass {
     private _lights: DirectLight[] = [];
 
     private _gpu: WeakMap<FluidRenderer, FluidGpu> = new WeakMap();
+    /** Everything in {@link _gpu}, to release it with the pass. */
+    private _gpuAll: Set<FluidGpu> = new Set();
     private _fluids: FluidRenderer[] = [];
     private _warned: WeakSet<object> = new WeakSet();
 
@@ -173,6 +175,18 @@ export class FluidPass extends RenderGraphPass {
     }
 
     public destroy(): void {
+        // Screen-sized targets and particle buffers of every fluid this pass drew.
+        for (const res of this._gpuAll) {
+            res.uniform.destroy();
+            res.shade.destroy();
+            res.particleBuffer?.destroy();
+            res.targets.forEach(t => t.texture.destroy());
+            res.blurUniforms.forEach(b => b.destroy());
+            const a: any = res.aniso;
+            if (a) for (const b of [a.params, a.cellCount, a.cellStart, a.blockSums, a.particleCell, a.sortedPos, a.ellipsoids]) b?.destroy();
+        }
+        this._gpuAll.clear();
+        this._gpu = new WeakMap();
         this._fluids.length = 0;
         this._lights.length = 0;
         this._sceneDepth = null;
@@ -673,6 +687,7 @@ export class FluidPass extends RenderGraphPass {
                 aniso: null,
             };
             this._gpu.set(fluid, res);
+            this._gpuAll.add(res);
         }
         return res;
     }

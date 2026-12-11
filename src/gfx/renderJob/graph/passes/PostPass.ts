@@ -149,14 +149,18 @@ export class PostPass extends RenderGraphPass {
         // Final passes (TonemapPost) always run last regardless of
         // attach order so the curve lands on the fully-composited
         // HDR signal.
-        this.postList.forEach((v) => {
-            if (v.enable && v.isFinalPass) {
-                v.render(view, command);
-                if (v.rendererPassState) {
-                    gpu.lastRenderPassState = v.rendererPassState;
+        // Among them the tone curve comes first, whenever it was attached: what follows
+        // it (ColorGradingPost) works on display-referred colour.
+        for (const tonemap of [true, false]) {
+            this.postList.forEach((v) => {
+                if (v.enable && v.isFinalPass && (v instanceof TonemapPost) === tonemap) {
+                    v.render(view, command);
+                    if (v.rendererPassState) {
+                        gpu.lastRenderPassState = v.rendererPassState;
+                    }
                 }
-            }
-        });
+            });
+        }
         gpu.endCommandEncoder(command);
     }
 

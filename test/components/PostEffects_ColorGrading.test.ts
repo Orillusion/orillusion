@@ -141,5 +141,36 @@ await test('removePost detaches and clears the enable flag', async () => {
     expect(posts().has('ColorGradingPost')).tobe(false);
 })
 
+await test('added before startRenderView it still runs after the tone curve', async () => {
+    Engine3D.pause();
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    canvas.style.cssText = 'position:absolute;left:0;top:0;width:64px;height:64px';
+    document.body.appendChild(canvas);
+    const second = await Engine3D.init({ canvasConfig: { canvas, devicePixelRatio: 1 } });
+    try {
+        const v = new View3D();
+        v.scene = new Scene3D();
+        v.camera = CameraUtil.createCamera3DObject(v.scene, 'camera');
+        v.camera.perspective(60, 1, 0.1, 100);
+        v.scene.addComponent(PostProcessingComponent).addPost(ColorGradingPost);
+        second.startRenderView(v);
+        Engine3D.resume();
+        const list: Map<string, any> = (second.getRenderJob(v) as any).graph.getPass('PostPass').postList;
+        await waitUntil(() => list.has('TonemapPost') && list.has('ColorGradingPost'), 15000);
+        const order: string[] = [];
+        for (const name of ['TonemapPost', 'ColorGradingPost']) {
+            const p = list.get(name), render = p.render;
+            p.render = function (...a: any[]) { order.push(name); return render.apply(this, a); };
+        }
+        const from = second.frameCount;
+        await waitUntil(() => second.frameCount > from + 2, 15000);
+        expect(order.slice(0, 2).join()).tobe('TonemapPost,ColorGradingPost');
+    } finally {
+        second.dispose();
+        canvas.remove();
+    }
+})
+
 Engine3D.pause();
 setTimeout(end, 500)
