@@ -46,3 +46,5 @@ adaptive = new AdaptiveResolution(engine, { targetMs: 1000 / 60, min: 0.6 });
 ```
 
 The resolution drops a step when the average frame took over 15 % longer than the target and rises again when frames hold it. A resolution that proved too expensive is not tried again for a while. `Context3D.setPixelRatio(ratio)` is the underlying call.
+
+The ratio stays between 0.25 and 2. With `engine.frameRate` set below the target, the cap is the target: capped frames are not slow frames. A display that refreshes slower than the target, or a tab the browser throttles, looks like a slow scene; set `targetMs` to what the display can show. It works the same for an engine in a worker.

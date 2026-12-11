@@ -154,4 +154,30 @@ await test('AdaptiveResolution does not keep retrying a resolution that proved t
     }
 })
 
+await test('AdaptiveResolution: a frame rate cap is not a slow scene, and bounds outside 0.25 to 2 are not chased', async () => {
+    const { engine, frames, canvas } = await start('medium');
+    try {
+        const adaptive = new AdaptiveResolution(engine, { targetMs: 16.7, min: 0.1, max: 1, step: 0.5, window: 4 });
+        const run = async (ms: number, windows: number) => {
+            for (let w = 0; w < windows; w++) {
+                for (let i = 0; i < 4; i++) adaptive.update(ms);
+                await frames(3);
+            }
+        };
+        // Capped at 30 frames a second, frames take 33 ms however light the scene is.
+        engine.frameRate = 30;
+        await run(33.4, 6);
+        expect(adaptive.ratio).tobe(1);
+        expect(adaptive.changes).tobe(0);
+        engine.frameRate = 360;
+        // Slow for real: down to 0.25, the lowest ratio there is, and no further changes.
+        await run(40, 12);
+        expect(adaptive.ratio).tobe(0.25);
+        expect(adaptive.changes).tobe(2);
+    } finally {
+        engine.dispose();
+        canvas.remove();
+    }
+})
+
 setTimeout(end, 500)

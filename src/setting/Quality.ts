@@ -63,7 +63,7 @@ export class Quality {
         hints.mobile = nav.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent ?? '');
         if (typeof nav.deviceMemory === 'number') hints.memory = nav.deviceMemory;
         try {
-            const adapter: any = await nav.gpu?.requestAdapter();
+            const adapter: any = await nav.gpu?.requestAdapter({ powerPreference: 'high-performance' });   // the adapter the engine asks for
             if (adapter) {
                 hints.software = !!(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter);
                 hints.vendor = String(adapter.info?.vendor ?? '').toLowerCase();
@@ -207,18 +207,23 @@ export class AdaptiveResolution {
         }
         if (this._ceilingWindows > 0 && --this._ceilingWindows === 0) this._ceiling = Infinity;
         const ratio = this.ratio;
-        if (average > this.targetMs * 1.15) {
+        // What `setPixelRatio` takes; a bound outside it would never be reached.
+        const min = Math.min(2, Math.max(0.25, this.min)), max = Math.min(2, Math.max(min, this.max));
+        // A frame rate cap makes frames longer than the target without the scene being slow.
+        const cap = this.engine.frameRate > 0 && this.engine.frameRate < 360 ? 1000 / this.engine.frameRate : 0;
+        const target = Math.max(this.targetMs, cap);
+        if (average > target * 1.15) {
             if (this._raised) {
                 // The last raise is what broke the target: remember not to go there.
                 this._ceiling = ratio;
                 this._ceilingWindows = 20;
             }
             this._raised = false;
-            return this._set(Math.max(this.min, ratio - this.step));
+            return this._set(Math.max(min, ratio - this.step));
         }
         this._raised = false;
-        if (average <= this.targetMs * 1.03) {
-            const next = Math.min(this.max, ratio + this.step);
+        if (average <= target * 1.03) {
+            const next = Math.min(max, ratio + this.step);
             if (next > ratio && next < this._ceiling) {
                 this._raised = this._set(next);
                 return this._raised;
