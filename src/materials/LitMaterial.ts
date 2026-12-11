@@ -85,6 +85,20 @@ export class LitMaterial extends Material {
         colorPass.setUniform(`roughnessMapOffsetSize`, sourceShader.getUniform(`roughnessMapOffsetSize`));
         colorPass.setUniform(`metallicMapOffsetSize`, sourceShader.getUniform(`metallicMapOffsetSize`));
         colorPass.setUniform(`aoMapOffsetSize`, sourceShader.getUniform(`aoMapOffsetSize`));
+        // What the surface lets through, and how it is drawn: sides, blending, depth, queue.
+        for (const name of ['transmissionFactor', 'thicknessFactor', 'attenuationDistance', 'attenuationColor']) {
+            const uniform = sourceShader.getUniform(name);
+            if (uniform) colorPass.setUniform(name, uniform);
+        }
+        for (const name of ['transmissionMap', 'thicknessMap', 'clearCoatRoughnessMap']) {
+            const t = sourceShader.getTexture(name);
+            if (t) colorPass.setTexture(name, t);
+        }
+        const state: any = colorPass.shaderState, from: any = sourceShader.shaderState;
+        for (const key of ['blendMode', 'depthCompare', 'depthWriteEnabled', 'frontFace', 'cullMode', 'depthBias', 'depthBiasSlopeScale', 'depthBiasClamp',
+            'renderOrder', 'transparent', 'alphaToCoverageEnabled', 'alphaCutoff', 'unclippedDepth', 'castShadow', 'acceptShadow', 'castReflection']) state[key] = from[key];
+        litMaterial._alphaMode = this._alphaMode;
+
         const lightMap = this.lightMap;
         if (lightMap) {
             litMaterial._lightMapIntensity = this._lightMapIntensity;
@@ -100,6 +114,10 @@ export class LitMaterial extends Material {
     /** Set the albedo/base color texture. */
     public set baseMap(texture: Texture) {
         this.shader.setTexture(`baseMap`, texture);
+        // A texture in an sRGB format is decoded by the GPU when it is sampled: the
+        // shader must not decode it once more.
+        const format = String((texture as any)?.format ?? '');
+        if (format) this.shader.setDefine(`USE_SRGB_ALBEDO`, format.endsWith('-srgb'));
     }
 
     /** Get the albedo/base color texture. */

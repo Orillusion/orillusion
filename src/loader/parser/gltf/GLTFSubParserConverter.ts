@@ -697,7 +697,8 @@ export class GLTFSubParserConverter {
                     // software `gammaToLiner` decode. Mismatching
                     // here would render the asset double-decoded
                     // (too dark) or non-decoded (too bright).
-                    if ((baseColorTexture as any).format === 'rgba8unorm-srgb') {
+                    // Compressed formats have sRGB variants too (KTX2: astc, bc7, etc2).
+                    if (String((baseColorTexture as any).format ?? '').endsWith('-srgb')) {
                         physicMaterial.shader.setDefine("USE_SRGB_ALBEDO", true);
                     }
                 }

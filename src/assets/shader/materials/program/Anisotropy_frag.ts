@@ -70,7 +70,11 @@ export let Anisotropy_frag: string = /*wgsl*/ `
         let NoV = clamp(dot(N, V), 0.0001, 1.0);
         let strength = anisoStrength;
         let a = max(roughness * roughness, 0.002);
-        let at = mix(a, 1.0, strength * strength);
+        // roughness is the lit shader's own (the material's times 1.85, so a passes 1 at a
+        // material roughness of 0.54): the ratio is against the lobe that shader draws. The
+        // lobe is only ever widened along the tangent; past a = 1 there is nothing to widen,
+        // and without the max() it was narrowed instead, which turned the highlight sideways.
+        let at = mix(a, max(a, 1.0), strength * strength);
         let ab = a;
 
         let ToH = dot(anisoT, H); let BoH = dot(anisoB, H);
@@ -98,7 +102,7 @@ export let Anisotropy_frag: string = /*wgsl*/ `
         let strength = anisoStrength;
         let bentTangent = cross(anisoB, V);
         var bentNormal = cross(bentTangent, anisoB);
-        let k = 1.0 - strength * (1.0 - roughness);
+        let k = 1.0 - strength * (1.0 - min(roughness, 1.0));
         bentNormal = normalize(mix(bentNormal, N, k * k * k * k));
         return 2.0 * dot(V, bentNormal) * bentNormal - V;
     }
