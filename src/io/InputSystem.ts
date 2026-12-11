@@ -199,7 +199,19 @@ export class InputSystem extends CEventDispatcher {
             else if (e.type === 'pointerup' || e.type === 'pointercancel') canvas.releasePointerCapture((e as PointerEvent).pointerId);
             post({ type: e.type, event });
         };
-        const key = (e: KeyboardEvent) => post({ type: e.type, event: { keyCode: e.keyCode, key: e.key, code: e.code, altKey: e.altKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey } });
+        const typing = (e: KeyboardEvent) => {
+            const target: any = e.target;
+            return !!target?.tagName && (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
+                || (target.tagName === 'INPUT' && !/^(button|checkbox|radio|range|color|file|image|reset|submit)$/i.test(target.type)));
+        };
+        const down = new Set<number>();
+        const key = (e: KeyboardEvent) => {
+            // Text typed into a field of the page stays there; a key that went down in the scene is still released.
+            if (e.type === 'keydown') { if (typing(e)) return; down.add(e.keyCode); }
+            else if (!down.delete(e.keyCode) && typing(e)) return;
+            send(e);
+        };
+        const send = (e: KeyboardEvent) => post({ type: e.type, event: { keyCode: e.keyCode, key: e.key, code: e.code, altKey: e.altKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey } });
         const pointerTypes = ['pointerdown', 'pointerup', 'pointerenter', 'pointermove', 'pointercancel'];
         for (const type of pointerTypes) canvas.addEventListener(type, pointer as EventListener);
         canvas.addEventListener('wheel', pointer as EventListener, { passive: false });
@@ -504,7 +516,16 @@ export class InputSystem extends CEventDispatcher {
         this.dispatchEvent(this._pointerEvent3D);
     }
 
+    /** A key typed into a text field of the page is text, not a command for the scene. */
+    private _typing(e: KeyboardEvent): boolean {
+        const target: any = e.target;
+        if (!target || !target.tagName) return false;
+        return target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
+            || (target.tagName === 'INPUT' && !/^(button|checkbox|radio|range|color|file|image|reset|submit)$/i.test(target.type));
+    }
+
     private keyDown(e: KeyboardEvent) {
+        if (this._typing(e)) return;
         this._keyEvent3d.reset();
         this._keyEvent3d.keyCode = e.keyCode;
         this._keyEvent3d.ctrlKey = e.ctrlKey;
@@ -519,6 +540,8 @@ export class InputSystem extends CEventDispatcher {
     }
 
     private keyUp(e: KeyboardEvent) {
+        // A key that went down in the scene and comes up in a text field is still released.
+        if (this._typing(e) && !this._keyStatus[e.keyCode]) return;
         this._keyEvent3d.reset();
         this._keyEvent3d.keyCode = e.keyCode;
         this._keyStatus[e.keyCode] = false;
