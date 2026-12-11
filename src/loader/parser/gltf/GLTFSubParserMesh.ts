@@ -181,7 +181,11 @@ export class GLTFSubParserMesh {
                             }
 
                             if (!attribName) console.error(`glTF has unsupported morph target attribute ${attribute}`);
-                            else dprimitive.attribArrays[attribName] = accessor;
+                            else {
+                                // KHR_mesh_quantization: the deltas may be (normalized) integers like the base attributes.
+                                KHR_mesh_quantization.dequantize(accessor);
+                                dprimitive.attribArrays[attribName] = accessor;
+                            }
                         }
                     });
                 }

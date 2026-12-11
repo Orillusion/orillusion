@@ -40,8 +40,11 @@ export class KHR_texture_basisu {
             data = parser.parseBufferView(image.bufferView);
             if (!data) throw new Error(`KHR_texture_basisu: bufferView ${image.bufferView} is missing`);
         } else if (image.uri) {
-            const url = image.uri.startsWith('data:') ? image.uri : StringUtil.parseUrl(StringUtil.getPath(parser.initUrl ?? ''), image.uri);
-            const response = await fetch(url);
+            let url = image.uri.startsWith('data:') ? image.uri : StringUtil.parseUrl(StringUtil.getPath(parser.initUrl ?? ''), image.uri);
+            // The same hooks the other images of the file go through.
+            const functions = parser.loaderFunctions;
+            if (functions?.onUrl && !image.uri.startsWith('data:')) url = await functions.onUrl(url);
+            const response = await fetch(url, functions?.headers ? { headers: functions.headers } : undefined);
             if (!response.ok) throw new Error(`KHR_texture_basisu: ${response.status} loading ${url}`);
             data = await response.arrayBuffer();
         } else {

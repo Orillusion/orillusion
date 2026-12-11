@@ -104,6 +104,16 @@ export class EXT_meshopt_compression {
                     if (msg.error) request.reject(new Error('EXT_meshopt_compression: ' + msg.error));
                     else request.resolve(msg.buffer);
                 };
+                // A decoder script that does not load (a 404 page served as 200, an ES module
+                // build) answers nothing: fail what waits instead of leaving the load hanging.
+                worker.onerror = e => {
+                    e.preventDefault?.();
+                    const error = new Error(`EXT_meshopt_compression: the decoder at ${this.decoderPath} failed: ${e.message || 'script error'}`);
+                    pending.forEach(p => p.reject(error));
+                    pending.clear();
+                    worker.terminate();
+                    if (this._worker === created) this._worker = null;
+                };
                 return worker;
             });
             // a failed download must not poison later loads
@@ -117,7 +127,7 @@ function meshoptDecoderWorker() {
     onmessage = e => {
         const msg = e.data;
         // @ts-ignore
-        const decoder = MeshoptDecoder;
+        const decoder = MeshoptDecoder;         // not defined when the script is not the decoder: the worker's onerror reports it
         decoder.ready.then(() => {
             const target = new Uint8Array(msg.count * msg.size);
             decoder.decodeGltfBuffer(target, msg.count, msg.size, msg.source, msg.mode, msg.filter);

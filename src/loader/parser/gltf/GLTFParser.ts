@@ -27,6 +27,7 @@ export class GLTFParser extends ParserBase {
         //step 2: load texture
         //await this.load_gltf_textures();
         let subParser = new GLTFSubParser(this.ctx);
+        subParser.loaderFunctions = this.loaderFunctions;
         let nodes = await subParser.parse(this.initUrl, this._gltf, this._gltf.scene);
         subParser.destroy();
         subParser = null

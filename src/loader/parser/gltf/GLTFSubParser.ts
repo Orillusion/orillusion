@@ -1,4 +1,5 @@
 import { KHR_materials_variants } from './extends/KHR_materials_variants';
+import type { LoaderFunctions } from '../../LoaderFunctions';
 import { Skeleton } from '../../../components/anim/skeletonAnim/Skeleton';
 import { Object3D } from '../../../core/entities/Object3D';
 import { StringUtil } from '../../../util/StringUtil';
@@ -28,6 +29,8 @@ export class GLTFSubParser {
     public gltf: GLTF_Info;
     public initUrl: string;
     public ctx?: Context3D;
+    /** The load's callbacks (`onUrl`, `headers`), for what the sub parser fetches itself. */
+    public loaderFunctions?: LoaderFunctions;
     private _generator: string;
     private _version: string;
     private _BASE64_MARKER = ';base64,';
