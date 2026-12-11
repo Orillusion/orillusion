@@ -20,7 +20,9 @@ export class GLTFSubParserMaterial {
     public async parse(materialId) {
         let material;
         if (materialId == undefined) {
-            material = GLTFParser.defaultMaterial;
+            // A copy for this file: the parse result is noted on the object.
+            const info: any = this.gltf;
+            material = info._defaultMaterial ??= { ...GLTFParser.defaultMaterial, pbrMetallicRoughness: { ...GLTFParser.defaultMaterial.pbrMetallicRoughness } };
         } else {
             material = this.gltf.materials[materialId];
         }
@@ -61,8 +63,10 @@ export class GLTFSubParserMaterial {
 
             Object.assign(dmaterial, {
                 baseColorFactor: baseColorFactor || [1, 1, 1, 1],
+                // See GLTFParser.materialDefaults. A block that is there always meant a
+                // metallic factor of 1.
                 metallicFactor: metallicFactor === undefined ? 1.0 : metallicFactor,
-                roughnessFactor: roughnessFactor === undefined ? 0.5 : roughnessFactor,
+                roughnessFactor: roughnessFactor === undefined ? GLTFParser.materialDefaults.roughnessFactor : roughnessFactor,
             });
 
             if (baseColorTexture) {
@@ -139,8 +143,8 @@ export class GLTFSubParserMaterial {
         } else {
             Object.assign(dmaterial, {
                 baseColorFactor: [1, 1, 1, 1],
-                metallicFactor: 0,
-                roughnessFactor: 0.5,
+                metallicFactor: GLTFParser.materialDefaults.metallicFactor,
+                roughnessFactor: GLTFParser.materialDefaults.roughnessFactor,
             });
         }
 

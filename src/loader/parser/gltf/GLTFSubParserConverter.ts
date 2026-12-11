@@ -257,7 +257,8 @@ export class GLTFSubParserConverter {
                     numComponents: 3,
                 };
             }
-            if (attribArrays[`indices`].data && attribArrays[`indices`].data.length > 3) {
+            // from one triangle up (a single triangle used to be dropped)
+            if (attribArrays[`indices`].data && attribArrays[`indices`].data.length >= 3) {
                 let meshName = primitive.meshName();
                 if (this.gltf.resources[meshName]) {
                     geometry = this.gltf.resources[meshName];

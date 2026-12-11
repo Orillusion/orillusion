@@ -140,10 +140,27 @@ export class GLTFParser extends ParserBase {
         return 'ALPHA_BLEND';
     }
 
+    /**
+     * What a material gets for `metallicFactor` and `roughnessFactor` when the file does
+     * not say. The engine's own values, kept so that models look as they always did here:
+     * a roughness of 0.5, and a metallic factor of 0 for a material without a
+     * `pbrMetallicRoughness` block (a block that is there without a metallic factor means
+     * 1, as in glTF). glTF 2.0 itself defines both as 1, which is what other viewers
+     * show and which is darker in a scene without an environment map; an application
+     * that wants the file read to the letter sets
+     * `GLTFParser.materialDefaults = { metallicFactor: 1, roughnessFactor: 1 }` before it
+     * loads.
+     */
+    public static materialDefaults: { metallicFactor: number; roughnessFactor: number } = { metallicFactor: 0, roughnessFactor: 0.5 };
+
+    /**
+     * The material of a primitive that names none: glTF's default material, opaque.
+     * A template; every file parses a copy of its own.
+     */
     public static readonly defaultMaterial = {
         name: 'GLTF_DEFAULT_MATERIAL',
-        alphaCutoff: 0.33,
-        alphaMode: 'MASK',
+        alphaCutoff: 0.5,
+        alphaMode: 'OPAQUE',
         pbrMetallicRoughness: {
             name: 'GLTF_DEFAULT_MATERIAL',
             defines: [],
