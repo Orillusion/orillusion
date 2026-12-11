@@ -128,25 +128,23 @@ export class BitmapTexture2D extends Texture {
             const blob = await (await fetch(uri)).blob();
             await this.loadFromBlob(blob);
         } else {
-            return new Promise((succ, fial) => {
-                fetch(url, {
+            // A missing file or a failed request rejects (it used to leave the caller waiting
+            // for ever), after `onError` had its say.
+            try {
+                const r = await fetch(url, {
                     headers: Object.assign({
                         'Accept': 'image/avif,image/webp,*/*'
                     }, loaderFunctions?.headers)
-                }).then((r) => {
-                    // const img = await r.blob();
-                    // await this.loadFromBlob(img);
-                    LoaderBase.read(url, r, loaderFunctions).then((chunks) => {
-                        let img = new Blob([chunks as BlobPart], { type: 'image/jpeg' });
-                        chunks = null;
-                        this.loadFromBlob(img).then(() => {
-                            succ(true);
-                        });
-                    });
-
-                })
-            })
-
+                });
+                if (!r.ok) throw new Error(`request rejected with status ${r.status}: ${url}`);
+                let chunks = await LoaderBase.read(url, r, loaderFunctions);
+                let img = new Blob([chunks as BlobPart], { type: 'image/jpeg' });
+                chunks = null;
+                await this.loadFromBlob(img);
+            } catch (e) {
+                loaderFunctions?.onError?.(e);
+                throw e;
+            }
         }
         return true;
     }

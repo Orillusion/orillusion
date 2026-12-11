@@ -128,11 +128,11 @@ export class LoaderBase {
     /**
      * @private
      */
-    public async loadTxt(url: string, loaderFunctions?: LoaderFunctions): Promise<object> {
+    public async loadTxt(url: string, loaderFunctions?: LoaderFunctions): Promise<{ data: string }> {
         url = _normalizeAssetUrl(url);
         this.baseUrl = StringUtil.getPath(url);
         return new Promise(async (succ, fail) => {
-            fetch(url)
+            fetch(url, { headers: loaderFunctions?.headers })
                 .then(async (response) => {
                     if (response.ok) {
                         let chunks = await LoaderBase.read(url, response, loaderFunctions);
