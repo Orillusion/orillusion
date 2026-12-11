@@ -3,6 +3,8 @@
 //
 //   npm run test:samples                       all samples
 //   SAMPLE_FILTER=water npm run test:samples   the samples whose path contains "water"
+//   SAMPLE_SHOTS=<dir> npm run test:samples    also save a picture of each sample there, and shots.json with
+//                                              its mean brightness, deviation and share of black and white pixels
 //
 // SAMPLE_SECONDS (7) is how long each one runs, SAMPLE_OUT a JSON file for the results,
 // SAMPLE_PORT (4100) the port of the dev server, SAMPLE_ROOT the checkout to sweep (this one).
@@ -25,10 +27,14 @@ const PORT = process.env.SAMPLE_PORT || '4100'
 const HOST = `http://localhost:${PORT}`
 const SECONDS = +(process.env.SAMPLE_SECONDS || 7)
 const FILTER = process.env.SAMPLE_FILTER || ''
+const SHOTS = process.env.SAMPLE_SHOTS ? resolve(process.env.SAMPLE_SHOTS) : ''
+const shots = {}
 const PAGE = 'test/samples/sample.html'
 const ASSETS = process.env.SAMPLE_ASSETS || 'https://cdn.orillusion.com/'
 // what the dev server answers itself
 const KNOWN = JSON.parse(readFileSync(join(__dirname, 'known.json'), 'utf8'))
+// samples that draw nothing on purpose: they pass when they run without an error
+const NO_CANVAS = JSON.parse(readFileSync(join(__dirname, 'no-canvas.json'), 'utf8'))
 const SERVED = /^\/(src|samples|node_modules|test|packages|@|__)/
 
 function samples() {
@@ -63,6 +69,7 @@ async function sweep() {
     session.defaultSession.webRequest.onCompleted({ urls: [ASSETS + '*'] }, details => {
         if (details.statusCode >= 400 && missing.length < 4) missing.push(`asset ${details.statusCode}: ${details.url.slice(ASSETS.length)}`)
     })
+    if (SHOTS) mkdirSync(SHOTS, { recursive: true })
     let win = createWindow()
     for (let i = 0; i < list.length; i++) {
         const target = list[i]
@@ -78,11 +85,30 @@ async function sweep() {
             const read = `(async () => { const a = __frames; await new Promise(r => setTimeout(r, 1000)); return { frames: __frames, last: __frames - a, errors: __errors, canvas: !!document.querySelector('canvas') } })()`
             state = gone ? null : await within(win.webContents.executeJavaScript(read).catch(e => null), 15000, null)
         }
+        // SAMPLE_SHOTS=<dir>: keep a picture of each sample and say how much there is to see in it
+        if (SHOTS && state && !gone) {
+            const image = await within(win.webContents.capturePage().catch(() => null), 10000, null)
+            if (image && !image.isEmpty()) {
+                const name = target.slice(2).replace(/\.ts$/, '').replace(/\//g, '__')
+                writeFileSync(join(SHOTS, name + '.jpg'), image.resize({ width: 480 }).toJPEG(80))
+                const small = image.resize({ width: 64 }), px = small.toBitmap(), n = px.length / 4
+                let sum = 0, sq = 0, dark = 0, bright = 0
+                for (let k = 0; k < px.length; k += 4) {
+                    const l = (0.114 * px[k] + 0.587 * px[k + 1] + 0.299 * px[k + 2]) / 255     // BGRA
+                    sum += l; sq += l * l
+                    if (l < 0.02) dark++
+                    if (l > 0.98) bright++
+                }
+                const mean = sum / n
+                shots[target] = { mean: +mean.toFixed(3), deviation: +Math.sqrt(Math.max(0, sq / n - mean * mean)).toFixed(3), dark: +(dark / n).toFixed(2), bright: +(bright / n).toFixed(2) }
+                writeFileSync(join(SHOTS, 'shots.json'), JSON.stringify(shots, null, 1))
+            }
+        }
         const errors = missing.concat(state ? state.errors : [])
         if (loaded !== true) errors.push(`page: ${loaded}`)
         if (gone) errors.push(`renderer gone: ${gone}`)
         else if (loaded === true && !state) errors.push('page does not answer')
-        else if (state) {
+        else if (state && !NO_CANVAS[target]) {
             if (!state.canvas) errors.push('no canvas')
             if (state.last === 0) errors.push(`no frame in the last second (${state.frames} before)`)
         }
