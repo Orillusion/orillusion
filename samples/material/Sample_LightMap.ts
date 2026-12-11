@@ -20,7 +20,8 @@ class Sample_LightMap {
         camera.object3D.addComponent(HoverCameraController).setCamera(20, -35, 40);
 
         const material = new LitMaterial();
-        material.roughness = 1;
+        // Baked light is diffuse light: a metal (the default metallic is 1) has no diffuse side to show it.
+        material.roughness = 1; material.metallic = 0;
         material.baseMap = await this.texture(engine, 256, (g, s) => {
             for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
                 g.fillStyle = (x + y) % 2 ? '#d8d8d8' : '#9a9a9a';
@@ -52,7 +53,7 @@ class Sample_LightMap {
 
         // A box with the same bake, to show it is per mesh UV, not projected.
         const boxMaterial = new LitMaterial();
-        boxMaterial.baseColor = new Color(0.9, 0.9, 0.9); boxMaterial.roughness = 1;
+        boxMaterial.baseColor = new Color(0.9, 0.9, 0.9); boxMaterial.roughness = 1; boxMaterial.metallic = 0;
         boxMaterial.lightMap = lightMap;
         const box = new Object3D();
         const boxRenderer = box.addComponent(MeshRenderer);
