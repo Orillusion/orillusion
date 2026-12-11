@@ -45,7 +45,12 @@ export const InstanceCull_cs: string = /*wgsl*/ `
         let matrixID = ids[i];
         let m = models.matrix[matrixID];
         let center = (m * vec4<f32>(settings.sphere.xyz, 1.0)).xyz;
-        let scale = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
+        // The most the matrix stretches a vector. Its longest column when the columns are at
+        // right angles; under a scaled parent of a rotated child they are not, and what
+        // they share is added (Gershgorin's bound on the eigenvalues of the matrix's square).
+        let c0 = m[0].xyz; let c1 = m[1].xyz; let c2 = m[2].xyz;
+        let d01 = abs(dot(c0, c1)); let d02 = abs(dot(c0, c2)); let d12 = abs(dot(c1, c2));
+        let scale = sqrt(max(dot(c0, c0) + d01 + d02, max(dot(c1, c1) + d01 + d12, dot(c2, c2) + d02 + d12)));
         let radius = settings.sphere.w * scale;
         for (var p = 0u; p < settings.planes; p = p + 1u) {
             let plane = settings.frustumPlanes[p];

@@ -142,7 +142,6 @@ export class GPUCullSystem implements GPUCullDraws {
     constructor(ctx: Context3D) {
         this._ctx = ctx;
         GPUCullSystem._systems.add(this);
-        RenderNode._cullBoundsWanted = true;
         Entity._cullQueue ??= [];
         Object.defineProperties(this._late, {
             drawCmdsBuffer: { get: () => this._lateCmdsBuffer },
@@ -204,7 +203,9 @@ export class GPUCullSystem implements GPUCullDraws {
         this._camera = null;
         this._syncId++;
         // Skinned and morphed meshes say where this frame's pose draws them.
-        for (const node of RenderNode._cullBoundSources) node._updateCullBound!();
+        // The set is every engine's: only the nodes of the scene these lists are of.
+        const scene = (lists[0]?.[0] ?? lists[1]?.[0])?.transform?.scene3D;
+        if (scene) for (const node of RenderNode._cullBoundSources) if (node.transform?.scene3D === scene) node._updateCullBound!();
         Entity._drainCullQueue(GPUCullSystem._distribute);
         if (this._pendingOverflow || !this._sameNodes(lists)) {
             this._syncAll(lists);

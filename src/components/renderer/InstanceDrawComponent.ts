@@ -369,7 +369,7 @@ export class InstanceDrawComponent extends RenderNode {
     /** Issue one instanced draw per group, with instance count = group size. */
     public renderPass(view: View3D, passType: PassType, renderContext: RenderContext) {
         // With GPU culling, for the camera the pass had the instances culled for.
-        const camera = renderContext.gpuCull ? renderContext.gpuCullCamera ?? view.camera : null;
+        const camera = renderContext.gpuCullCamera ?? (renderContext.gpuCull ? view.camera : null);
         this._keyRenderGroup.forEach((v, k) => {
             let renderNode = v[0];
             renderNode.instanceCount = v.length;

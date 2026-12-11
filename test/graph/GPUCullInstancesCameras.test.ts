@@ -172,8 +172,15 @@ await test('culling the instances for those cameras does not change the picture'
     if (b.max > 0.02) throw new Error(`differs from full draws after the casters moved: max ${b.max.toFixed(4)} at ${b.worstCell}`);
 })
 
+// Two tests: on a software rasterizer the two scenes together take most of a test's minute.
+let probeOff: Shot;
+await test('an instanced field with a reflection probe renders without GPU culling', async () => {
+    probeOff = await scenario({}, true);
+    if (probeOff.errors.length) throw new Error(probeOff.errors[0]);
+})
+
 await test('a reflection probe culls the instances for its six faces, with the same picture', async () => {
-    const off = await scenario({}, true), on = await scenario({ gpuCull: true }, true);
+    const off = probeOff, on = await scenario({ gpuCull: true }, true);
     if (on.errors.length) throw new Error(`with culling: ${on.errors[0]}`);
     if (on.ever < 14) throw new Error(`culled for ${on.ever} camera(s) only`);
     const d = compareGrids(off.grid, on.grid);
