@@ -179,7 +179,7 @@ await test('the number of bundled draws follows the scene', async () => {
     // The white box in both passes. The overlay keeps its place in the color pass, where
     // it ignores depth; its depth-only pass is an ordinary one.
     expect(draws('no depth test')).tobe(9 + 8);
-    expect(draws('blending')).tobe(9 + 5);              // the cylinder is drawn in order by the color pass
+    expect(draws('blending')).tobe(6 + 5);              // the cylinder goes to the transparent pass, as one that blended from the start
     expect(draws('no blending')).tobe(9 + 8);
     expect(draws('stencil reference')).tobe(9 + 7);     // the sphere's color pass needs its stencil reference
     expect(draws('transmission')).tobe(9 + 6);          // the floor leaves the color pass

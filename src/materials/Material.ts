@@ -193,11 +193,20 @@ export class Material {
      * together.
      */
     public set blendMode(value: BlendMode) {
-        const order = this._defaultSubShader.renderOrder;
-        this._defaultSubShader.blendMode = value;
-        // A renderer that has the material already moves to the transparent ones with it.
-        if (this._defaultSubShader.renderOrder !== order) this._notifyRenderClassificationDirty();
+        const pass = this._defaultSubShader, order = pass.renderOrder;
+        pass.blendMode = value;
+        if (pass.renderOrder !== order) {
+            // Blending took the pass to the transparent ones; without it, it goes back.
+            this._orderBeforeBlend = order;
+        } else if ((value === BlendMode.NONE || value === BlendMode.NORMAL) && this._orderBeforeBlend !== undefined && !pass.shaderState.transparent) {
+            pass.renderOrder = this._orderBeforeBlend;
+            this._orderBeforeBlend = undefined;
+        }
+        // A renderer that has the material already moves with it.
+        if (pass.renderOrder !== order) this._notifyRenderClassificationDirty();
     }
+
+    private _orderBeforeBlend: number | undefined;
 
     /** The depth comparison function of the default sub-shader. */
     public get depthCompare(): GPUCompareFunction {

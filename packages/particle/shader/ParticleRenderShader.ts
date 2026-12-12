@@ -102,9 +102,15 @@ export let ParticleRenderShader = /* wgsl */ `
         var transformUV2 = materialUniform.transformUV2;
 
         var uv = transformUV1.zw * ORI_VertexVarying.fragUV0 + transformUV1.xy; 
-        let color = textureSample(baseMap,baseMapSampler, uv);
-        
-        ORI_ShadingInput.BaseColor = color * materialUniform.baseColor * ORI_VertexVarying.vColor;
+        var color = textureSample(baseMap,baseMapSampler, uv);
+        // A picture holds sRGB numbers and is decoded here, as in UnLit; a texture that
+        // decodes itself (USE_SRGB_ALBEDO) is taken as it comes.
+        #if USE_SRGB_ALBEDO
+            ORI_ShadingInput.BaseColor = color * materialUniform.baseColor * ORI_VertexVarying.vColor;
+        #else
+            color = vec4f(sRGBToLinear(color.rgb), color.a);
+            ORI_ShadingInput.BaseColor = color * materialUniform.baseColor * ORI_VertexVarying.vColor;
+        #endif
         UnLit();
     }
 

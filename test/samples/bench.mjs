@@ -57,8 +57,9 @@ async function run() {
         await win.loadURL(`${HOST}/test/samples/sample.html?target=${encodeURIComponent(target)}${query ? '&' + query : ''}`).catch(() => { })
         // A sample that prepares for long (builds a model) says when it is done.
         for (let waited = 0; waited < 240; waited++) {
-            const ready = await win.webContents.executeJavaScript('window.__benchReady !== false').catch(() => true)
-            if (ready) break
+            // (false while it prepares, true when done; a sample that says nothing is given three seconds to say so)
+            const ready = await win.webContents.executeJavaScript('window.__benchReady').catch(() => true)
+            if (ready === true || (ready === undefined && waited >= 3)) break
             await sleep(1000)
         }
         await sleep(WARMUP * 1000)

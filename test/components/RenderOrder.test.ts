@@ -61,6 +61,12 @@ await test('a material that becomes blended on a renderer takes the renderer to 
     expect(renderer.renderOrder).tobe(3000);
     expect(lists().opaqueList.includes(renderer)).tobe(false);
     expect(lists().transparentList.includes(renderer)).tobe(true);
+    // and back
+    renderer.material.blendMode = BlendMode.NONE;
+    await settle(engine, 2);
+    expect(renderer.renderOrder).tobe(0);
+    expect(lists().opaqueList.includes(renderer)).tobe(true);
+    expect(lists().transparentList.includes(renderer)).tobe(false);
     renderer.object3D.destroy();
 })
 
