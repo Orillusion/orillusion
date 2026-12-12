@@ -3,6 +3,7 @@
 //   npm run bench                    every case below
 //   BENCH_FILTER=GPUCull npm run bench
 //   BENCH_OUT=<file.json> npm run bench
+//   BENCH_SHOTS=<directory> npm run bench     a picture of each case, after it was timed
 //
 // Each case is a sample (with its query string) in a 1280 x 720 window. After BENCH_WARMUP
 // seconds (6) the page's animation frames are timed for BENCH_SECONDS (6); the frame rate
@@ -10,7 +11,7 @@
 // Numbers are for one machine: compare runs on the same one, in the same state.
 import { app, BrowserWindow, session } from 'electron/main'
 import { spawn } from 'child_process'
-import { existsSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
@@ -75,6 +76,11 @@ async function run() {
         const row = { case: name, ...(r.error ? { error: r.error } : { 'mean ms': +r.mean.toFixed(2), 'median ms': +r.median.toFixed(2), 'p95 ms': +r.p95.toFixed(2), fps: +(1000 / r.mean).toFixed(1), errors: r.errors.length, ...(r.note ? { note: r.note } : {}) }) }
         results.push(row)
         console.log(JSON.stringify(row))
+        if (process.env.BENCH_SHOTS) {
+            mkdirSync(process.env.BENCH_SHOTS, { recursive: true })
+            const image = await win.webContents.capturePage().catch(() => null)
+            if (image) writeFileSync(join(process.env.BENCH_SHOTS, name.replace(/[^a-z0-9]+/gi, '-') + '.png'), image.toPNG())
+        }
         win.destroy()
     }
     console.table(results)

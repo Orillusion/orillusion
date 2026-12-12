@@ -27,7 +27,42 @@ export interface ClusterBuildOptions {
     maxLevels?: number;
     /** Called after each round with the clusters still to be simplified. */
     onProgress?: (level: number, clusters: number) => void;
+    /**
+     * What makes the triangles of a group fewer, in place of the builder's own edge
+     * collapse: `meshoptSimplifier()` of `@orillusion/cluster/meshopt`, or a function of
+     * the application.
+     */
+    simplifier?: ClusterSimplifier;
 }
+
+/** The triangles of a few neighbouring clusters, to be made fewer. */
+export interface ClusterSimplifyInput {
+    /** Vertex indices, three per triangle. */
+    indices: Uint32Array;
+    /** The material of each triangle, or null when all have the same. A triangle keeps its material. */
+    materials: Uint16Array | null;
+    /** The vertices of the whole mesh, {@link CLUSTER_VERTEX_STRIDE} floats each: position, normal, uv. */
+    vertices: Float32Array;
+    /**
+     * For each vertex of the mesh, 1 when it lies on the outline of the group. Such a vertex
+     * stays in every triangle it is in: the neighbouring groups are drawn against it.
+     */
+    locked: Uint8Array;
+    /** The number of triangles to get to. */
+    target: number;
+}
+
+export interface ClusterSimplifyResult {
+    /** The triangles left, of vertices the group had: none are made. */
+    indices: Uint32Array;
+    /** The material of each triangle left; null when the input had none. */
+    materials: Uint16Array | null;
+    /** How far the result is from what went in, in the units of the positions. */
+    error: number;
+}
+
+/** Makes the triangles of a group fewer; null when there is nothing to take out. */
+export type ClusterSimplifier = (group: ClusterSimplifyInput) => ClusterSimplifyResult | null;
 
 /** A value no error reaches: the error of what replaces the coarsest clusters. */
 export const CLUSTER_ERROR_NEVER = 1e30;
@@ -90,6 +125,8 @@ export class ClusterBuilder {
         all.push(...current);
 
         const posGroup = new Int32Array(vertexCount);
+        const simplifier = options.simplifier;
+        const locked = simplifier ? new Uint8Array(vertexCount) : null;
         let level = 1;
         for (; level < maxLevels && current.length > 1; level++) {
             options.onProgress?.(level, current.length);
@@ -106,6 +143,7 @@ export class ClusterBuilder {
                     }
                 }
             }
+            if (locked) for (let v = 0; v < vertexCount; v++) locked[v] = posGroup[posOf[v]] === -2 ? 1 : 0;
             const next: Cluster[] = [];
             let simplified = 0;
             for (let g = 0; g < groups.length; g++) {
@@ -123,9 +161,11 @@ export class ClusterBuilder {
                     count += m.tris.length;
                 }
                 const triangles = count / 3;
-                const result = this._simplify(merged, mergedMaterials, posOf, P, vertices, posGroup, Math.max(1, Math.ceil(triangles / 2)));
+                const target = Math.max(1, Math.ceil(triangles / 2));
+                const result = simplifier ? simplifier({ indices: merged, materials: mergedMaterials, vertices, locked, target })
+                    : this._simplify(merged, mergedMaterials, posOf, P, vertices, posGroup, target);
                 // Nothing to gain: the clusters wait for other neighbours in the next round.
-                if (!result || result.tris.length === 0 || result.tris.length > merged.length * 0.8) {
+                if (!result || result.indices.length === 0 || result.indices.length > merged.length * 0.8) {
                     next.push(...members);
                     continue;
                 }
@@ -142,7 +182,7 @@ export class ClusterBuilder {
                 error = Math.hypot(error, result.error);
                 const sphere = this._sphereOfSpheres(spheres);
                 for (const m of members) { m.parent = sphere; m.parentError = error; }
-                for (const part of this._clusterizeByMaterial(result.tris, result.materials ?? members[0].material, posOf, vertexCount, maxTris)) {
+                for (const part of this._clusterizeByMaterial(result.indices, result.materials ?? members[0].material, posOf, vertexCount, maxTris)) {
                     const tris = part.tris;
                     const cluster: Cluster = { tris, material: part.material, cull: this._sphereOfTriangles(tris, P), self: sphere, selfError: error, parent: null, parentError: CLUSTER_ERROR_NEVER };
                     next.push(cluster);
@@ -541,7 +581,7 @@ export class ClusterBuilder {
      * @returns the triangles left and how far, at most, a place that moved is from the planes it lay on
      */
     private static _simplify(tris: Uint32Array, materials: Uint16Array | null, posOf: Uint32Array, P: Float32Array, vertices: Float32Array,
-        posGroup: Int32Array, target: number): { tris: Uint32Array, materials: Uint16Array | null, error: number } | null {
+        posGroup: Int32Array, target: number): ClusterSimplifyResult | null {
         const T = tris.length / 3;
         const localOf = new Map<number, number>();
         const place: number[] = [];
@@ -763,6 +803,6 @@ export class ClusterBuilder {
             if (outMaterials) outMaterials[n / 3] = materials![t];
             out[n++] = gv[t * 3]; out[n++] = gv[t * 3 + 1]; out[n++] = gv[t * 3 + 2];
         }
-        return { tris: out, materials: outMaterials, error };
+        return { indices: out, materials: outMaterials, error };
     }
 }

@@ -10,12 +10,13 @@
     "exports": {
         ".": { "module:dev": "./index.ts", "types": "./dist/index.d.ts", "import": "./dist/cluster.es.js", "require": "./dist/cluster.umd.js" },
         "./builder": { "module:dev": "./builder.ts", "types": "./dist/builder.d.ts", "import": "./dist/builder.es.js" },
-        "./worker": { "module:dev": "./worker.ts", "types": "./dist/worker.d.ts", "import": "./dist/worker.es.js" }
+        "./worker": { "module:dev": "./worker.ts", "types": "./dist/worker.d.ts", "import": "./dist/worker.es.js" },
+        "./meshopt": { "module:dev": "./meshopt.ts", "types": "./dist/meshopt.d.ts", "import": "./dist/meshopt.es.js" }
     },
     "bin": { "orillusion-cluster": "./bin/orillusion-cluster.mjs" },
     "files": ["dist", "bin"],
     "scripts": {
-        "build": "vite build && vite build --config vite.builder.config.js && vite build --config vite.worker.config.js && npm run build:types && npm run build:clean",
+        "build": "vite build && vite build --config vite.builder.config.js && vite build --config vite.worker.config.js && vite build --config vite.meshopt.config.js && npm run build:types && npm run build:clean",
         "build:types": "tsc --emitDeclarationOnly --experimentalDecorators -p tsconfig.json",
         "build:clean": "mv dist/packages/cluster/* dist && rm -rf dist/src && rm -rf dist/packages",
         "docs": "npm run docs:typedoc ../../docs/cluster index.ts",
@@ -25,6 +26,9 @@
     "repository": {
         "type": "git",
         "url": "git+https://github.com/Orillusion/orillusion.git"
+    },
+    "dependencies": {
+        "meshoptimizer": "^1.3.0"
     },
     "peerDependencies": {
         "@orillusion/core": ">=0.10.0"

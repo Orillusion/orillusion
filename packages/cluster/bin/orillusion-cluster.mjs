@@ -1,27 +1,30 @@
 #!/usr/bin/env node
 // Builds a cluster mesh from a binary glTF:
 //
-//   orillusion-cluster <model.glb> [out.oclm] [--one-material] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]
+//   orillusion-cluster <model.glb> [out.oclm] [--one-material] [--own-simplifier] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]
 //
 // All triangle primitives of the file become one mesh, with the transforms of their
 // nodes applied. The mesh numbers the materials the primitives use, in the order of the
 // file, and keeps their names; the materials themselves are made by the application.
-// With --one-material the whole mesh is drawn with one. Compressed files (Draco,
-// meshopt) and files with external buffers are not read.
+// With --one-material the whole mesh is drawn with one. The coarser levels are made by
+// meshoptimizer's simplifier, or with --own-simplifier by the builder's own. Compressed
+// files (Draco, meshopt) and files with external buffers are not read.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { ClusterBuilder } from '../dist/builder.es.js';
+import { meshoptSimplifier } from '../dist/meshopt.es.js';
 
 const paths = [], flags = {};
 for (let i = 2; i < process.argv.length; i++) {
     const arg = process.argv[i];
     if (arg === '--one-material') flags.oneMaterial = true;
+    else if (arg === '--own-simplifier') flags.ownSimplifier = true;
     else if (/^--(position|normal|uv)-bits$/.test(arg)) flags[arg.slice(2, -5) + 'Bits'] = Number(process.argv[++i]);
     else if (arg.startsWith('--')) { console.error(`orillusion-cluster: unknown option ${arg}`); process.exit(1); }
     else paths.push(arg);
 }
 const [input, output = input?.replace(/\.glb$/i, '') + '.oclm'] = paths;
 if (!input) {
-    console.error('usage: orillusion-cluster <model.glb> [out.oclm] [--one-material] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]');
+    console.error('usage: orillusion-cluster <model.glb> [out.oclm] [--one-material] [--own-simplifier] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]');
     process.exit(1);
 }
 
@@ -156,7 +159,7 @@ const mesh = ClusterBuilder.build({
     positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), indices: new Uint32Array(indices),
     materials,
     materialNames: [...slots.keys()].map(source => source < 0 ? '' : json.materials?.[source]?.name ?? `material ${source}`),
-}, { onProgress: (level, clusters) => process.stderr.write(`\rlevel ${level}: ${clusters} clusters   `) });
+}, { simplifier: flags.ownSimplifier ? undefined : await meshoptSimplifier(), onProgress: (level, clusters) => process.stderr.write(`\rlevel ${level}: ${clusters} clusters   `) });
 process.stderr.write('\r');
 const data = new Uint8Array(await mesh.serialize(flags));
 writeFileSync(output, data);

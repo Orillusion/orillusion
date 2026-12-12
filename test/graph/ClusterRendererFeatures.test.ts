@@ -1,6 +1,7 @@
 import { test, expect, end } from '../util'
 import { BitmapTexture2D, CameraUtil, Color, DirectLight, Engine3D, LitMaterial, Matrix4, MeshRenderer, Object3D, Scene3D, SphereGeometry, UnLitMaterial, Vector3, View3D } from '@orillusion/core';
 import { ClusterBuilder, ClusterMesh, ClusterRenderer, CLUSTER_STRIDE, buildClusterMeshInWorker, clusterModelFromObject } from '@orillusion/cluster';
+import { meshoptSimplifier } from '../../packages/cluster/meshopt';
 import { Baseline, captureGrid, createVisualEngine, settle } from '../visual/VisualHarness';
 
 // What a cluster renderer does beyond drawing one mesh with one material: several
@@ -29,7 +30,11 @@ function torus(nu: number, nv: number, materialCount = 1) {
 const plain = ClusterBuilder.build(torus(192, 96));
 const twoTone = ClusterBuilder.build({ ...torus(192, 96, 2), materialNames: ['east', 'west'] });
 
-/** Edges of the clusters drawn at an error allowed per distance that are not shared by exactly two triangles. */
+/**
+ * Edges of the clusters drawn at an error allowed per distance that leave the surface open:
+ * not run along once in each direction by two triangles. An edge where the surface touches
+ * itself, at a few triangles for the whole torus, has two triangles each way and is closed.
+ */
 function openEdges(m: ClusterMesh, eye: number[], threshold: number, clusters = m.clusterCount, loadedError = 0): { open: number, triangles: number } {
     const f = m.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
     const ids = new Map<string, number>(), place = new Uint32Array(m.vertexCount);
@@ -51,11 +56,11 @@ function openEdges(m: ClusterMesh, eye: number[], threshold: number, clusters = 
         for (let i = 0; i < count * 3; i += 3) for (let e = 0; e < 3; e++) {
             const a = place[m.indices[u[o + 14] + i + e]], b = place[m.indices[u[o + 14] + i + (e + 1) % 3]];
             const key = a < b ? a * 4194304 + b : b * 4194304 + a;
-            edges.set(key, (edges.get(key) ?? 0) + 1);
+            edges.set(key, (edges.get(key) ?? 0) + (a < b ? 1 : -1));
         }
     }
     let open = 0;
-    for (const n of edges.values()) if (n !== 2) open++;
+    for (const n of edges.values()) if (n !== 0) open++;
     return { open, triangles };
 }
 
@@ -67,38 +72,64 @@ function pagesOf(bytes: ArrayBuffer): { end: number, clusters: number, error: nu
     return header.pages.map((page: any) => ({ end: end += page.bytes, clusters: clusters += page.clusters, error: page.error }));
 }
 
-await test('a mesh of two materials keeps them apart, cluster by cluster, and stays closed', async () => {
-    expect(twoTone.materialCount).tobe(2);
-    expect(twoTone.materialNames[1]).tobe('west');
-    const f = twoTone.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
+/** Throws unless the two materials of the torus are apart in every cluster of every level, and every cut is closed. */
+function apartAndClosed(m: ClusterMesh) {
+    expect(m.materialCount).tobe(2);
+    expect(m.materialNames[1]).tobe('west');
+    const f = m.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
     const count = [0, 0];
-    for (let c = 0; c < twoTone.clusterCount; c++) {
+    for (let c = 0; c < m.clusterCount; c++) {
         const o = c * CLUSTER_STRIDE, material = u[o + 15] >>> 16;
         count[material]++;
         // every triangle of a cluster of material 0 lies on the side x > 0
         for (let i = 0; i < (u[o + 15] & 0xffff) * 3; i += 3) {
             let x = 0;
-            for (let k = 0; k < 3; k++) x += twoTone.vertices[twoTone.indices[u[o + 14] + i + k] * 8];
+            for (let k = 0; k < 3; k++) x += m.vertices[m.indices[u[o + 14] + i + k] * 8];
             if (material === 0 ? x < -1e-3 : x > 1e-3) throw new Error(`a triangle of material ${material} at x ${x / 3}`);
         }
     }
     if (count[0] < 10 || count[1] < 10) throw new Error(`clusters per material: ${count}`);
     for (const eye of [[1.5, 0.2, 0], [3, 1, 2], [10, 0, 0], [300, 0, 0]]) {
-        const cut = openEdges(twoTone, eye, 0.004);
+        const cut = openEdges(m, eye, 0.004);
         if (cut.open) throw new Error(`${cut.open} open edges seen from ${eye}`);
     }
+}
+
+await test('a mesh of two materials keeps them apart, cluster by cluster, and stays closed', async () => {
+    apartAndClosed(twoTone);
+})
+
+await test('with the simplifier of meshoptimizer too, down to as few triangles', async () => {
+    const simplifier = await meshoptSimplifier();
+    const mesh = ClusterBuilder.build({ ...torus(192, 96, 2), materialNames: ['east', 'west'] }, { simplifier });
+    apartAndClosed(mesh);
+    if (mesh.levels < twoTone.levels - 1) throw new Error(`${mesh.levels} levels, the builder's own simplifier gets to ${twoTone.levels}`);
+    const far = openEdges(mesh, [500, 0, 0], 0.01), own = openEdges(twoTone, [500, 0, 0], 0.01);
+    if (far.triangles > own.triangles * 2) throw new Error(`from far away ${far.triangles} triangles are left, ${own.triangles} with the builder's own`);
+    // a simplifier of the application is asked for every group, and what it refuses stays as it is
+    let asked = 0;
+    const flat = ClusterBuilder.build(torus(48, 24), { simplifier: group => { asked++; expect(group.locked.length).tobe(group.vertices.length / 8); return null; } });
+    if (!asked) throw new Error('the simplifier was not asked');
+    expect(flat.levels <= 2).tobe(true);
+    expect(flat.storedTriangles).tobe(flat.triangleCount);
 })
 
 let file: ArrayBuffer;
 
 await test('a worker builds the same mesh, and the page goes on meanwhile', async () => {
     const worker = new Worker(new URL('../../packages/cluster/worker.ts', import.meta.url), { type: 'module' });
+    // the worker of the package simplifies with meshoptimizer
+    const plain = ClusterBuilder.build(torus(192, 96), { simplifier: await meshoptSimplifier() });
     let ticks = 0;
     const timer = setInterval(() => ticks++, 5);
     const input = torus(192, 96);
-    const mesh = await buildClusterMeshInWorker(worker, input);
+    const rounds: number[] = [];
+    const mesh = await buildClusterMeshInWorker(worker, input, { onProgress: level => rounds.push(level) });
     clearInterval(timer);
     if (ticks < 2) throw new Error('the page stood still while the worker built');
+    // the rounds of the build were told as they came
+    expect(rounds[0]).tobe(1);
+    expect(rounds.length >= mesh.levels - 1).tobe(true);
     // the input was copied, not taken
     expect(input.positions.length > 0).tobe(true);
     expect(mesh.complete).tobe(true);

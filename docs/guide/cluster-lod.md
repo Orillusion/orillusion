@@ -25,7 +25,7 @@ renderer.clusterMesh = mesh;
 renderer.materials = materials;       // copies of the model's materials, in the order the mesh numbers them
 ```
 
-The builder needs neither the engine nor a browser. Building takes time (about 20 s for a million triangles on an M1), so build once and keep the result as a file. In a page, build in a worker, so the page does not stand still meanwhile:
+The builder needs neither the engine nor a browser. Building takes time (about 8 s for a million triangles on an M1 with the simplifier of meshoptimizer, 19 s with the builder's own), so build once and keep the result as a file. In a page, build in a worker, so the page does not stand still meanwhile:
 
 ```ts
 import { buildClusterMeshInWorker } from '@orillusion/cluster';
@@ -37,7 +37,30 @@ const mesh = await buildClusterMeshInWorker(worker, { positions, normals, uvs, i
 worker.terminate();                                                                                  // or build the next mesh with it
 ```
 
-The input is copied to the worker; `{ transfer: true }` hands its arrays over instead. A worker that does other things too calls `serveClusterBuilds()` itself.
+The input is copied to the worker; `{ transfer: true }` hands its arrays over instead, and `onProgress` is called after each round. A worker that does other things too calls `serveClusterBuilds()` itself.
+
+### The simplifier
+
+What makes the coarser levels is a function the builder is given. Two come with the package:
+
+* the builder's own edge collapse, used when nothing is said. It is plain TypeScript and brings nothing along.
+* [meshoptimizer](https://github.com/zeux/meshoptimizer)'s, in the module `@orillusion/cluster/meshopt`. The library is a dependency of the package (WebAssembly, some 70 KB), loaded only by what imports that module: the worker module and the command line do, the renderer does not.
+
+```ts
+import { ClusterBuilder } from '@orillusion/cluster/builder';
+import { meshoptSimplifier } from '@orillusion/cluster/meshopt';
+
+const mesh = ClusterBuilder.build(input, { simplifier: await meshoptSimplifier() });
+```
+
+With meshoptimizer a build takes less than half the time, the line between two materials stays exactly where it was, and the error a level reports is close to how far it really is from the original. The builder's own reports less than the truth: the largest distance measured was up to one and a half times what it reported on a smooth model and up to three times on models of hard edges. Its coarse levels therefore come into view earlier than `errorThreshold` says, with fewer triangles on such models and more error than asked for.
+
+`meshoptSimplifier({ normalWeight, maxErrorStep })`:
+
+* `normalWeight` (0.1): what a turn of the normal counts for next to a move of the surface. With 0 only the shape counts. That draws the fewest triangles, and relief smaller than the error allowed goes, with the shading it gave: a rough surface turns smooth at a distance. A weight keeps it longer, at the price of triangles.
+* `maxErrorStep` (2): a round takes half the triangles out of a group, unless that costs more than this many times the error of taking out a quarter; then only the quarter goes. A lower number makes more levels and a larger file, and fewer triangles from far away.
+
+An application can pass a function of its own: it gets the triangles of a group, the vertices, which of them must stay (the outline of the group) and a number of triangles to get to, and returns the triangles left and how far they are from what went in (`ClusterSimplifier`).
 
 From the command line, for a binary glTF:
 
@@ -45,7 +68,7 @@ From the command line, for a binary glTF:
 npx orillusion-cluster model.glb model.oclm
 ```
 
-All triangle primitives of the file become one mesh, with the transforms of their nodes applied. The mesh numbers the materials of the file and keeps their names (`mesh.materialNames`, printed by the command); the materials themselves are made by the application and given to the renderer in that order. `--one-material` makes a mesh for a single material. Compressed files (Draco, meshopt) have to be decompressed first.
+All triangle primitives of the file become one mesh, with the transforms of their nodes applied. The mesh numbers the materials of the file and keeps their names (`mesh.materialNames`, printed by the command); the materials themselves are made by the application and given to the renderer in that order. `--one-material` makes a mesh for a single material; `--own-simplifier` builds with the builder's own simplifier in place of meshoptimizer's. Compressed files (Draco, meshopt) have to be decompressed first.
 
 ## Files and loading
 
@@ -72,7 +95,7 @@ Rounding moves a position by half a step at most (a 65 000th of the model's size
 
 What the builder does: it groups the triangles into clusters by adjacency; takes neighbouring clusters sixteen at a time, simplifies them together to half their triangles while leaving the outline of the group untouched, and cuts the result into clusters again; and repeats on the result until nothing gets smaller. Since the outline of a group never changes when the group is simplified, a group drawn fine fits a neighbouring group drawn coarse without a gap. Simplification only ever drops vertices, so every level indexes the vertex buffer of the original mesh, and all levels together hold about twice its triangles.
 
-Options: `maxTriangles` (128) per cluster, `groupSize` (16) clusters simplified together, `maxLevels` (32).
+Options: `maxTriangles` (128) per cluster, `groupSize` (16) clusters simplified together, `maxLevels` (32), `simplifier`.
 
 ## Drawing
 
@@ -129,19 +152,30 @@ A cluster is drawn as one instance of 384 vertices (`maxTriangles × 3`), read f
 
 ## What it costs
 
-`samples/benchmark/Sample_ClusterLOD.ts`, measured with `npm run bench` (1280 × 720, Apple M1 laptop, 2026-12-12, one run, on a machine busy with other work: the times vary by a fifth from run to run):
+`samples/benchmark/Sample_ClusterLOD.ts`, measured with `npm run bench` (1280 × 720, Apple M1 laptop, 2026-12-12, one run, on a machine busy with other work: the times vary by a fifth from run to run). The sample builds in the worker of the package, with meshoptimizer's simplifier:
 
 | Case | median frame | drawn |
 | --- | --- | --- |
-| 2 500 instances of a 130 000 triangle model, `ClusterRenderer` | 18 ms | 10 700 clusters, 1.3 million triangles |
-| the same through `InstanceDrawComponent`, no level of detail | 270 ms | every triangle of every instance in view |
-| 10 000 instances of a million triangle model, `ClusterRenderer` | 50 ms | 91 000 clusters, 10.8 million triangles |
-| the same with a wall after every fourth row and the camera low (`?walls=1`) | 43 ms | 93 000 clusters, 11.1 million triangles; 1 400 instances and 16 000 clusters left out |
-| that scene with `occlusionCulling = false` | 56 ms | 118 000 clusters, 14.0 million triangles |
+| 2 500 instances of a 130 000 triangle model, `ClusterRenderer` | 22 ms | 26 000 clusters, 3.1 million triangles |
+| the same through `InstanceDrawComponent`, no level of detail | 180 to 270 ms | every triangle of every instance in view |
+| 10 000 instances of a million triangle model, `ClusterRenderer` | 22 ms | 25 000 clusters, 2.6 million triangles |
+| the same with a wall after every fourth row and the camera low (`?walls=1`) | 21 ms | 35 000 clusters, 4.0 million triangles; 1 400 instances and 1 800 clusters left out |
+| that scene with `occlusionCulling = false` | 21 ms | 40 000 clusters, 4.4 million triangles |
 
-Occlusion culling pays by what it hides: in the scenes without walls nothing is hidden and the frame is the same within the noise. Far instances are cheap already, a few clusters each, so hiding them saves less than their number suggests.
+The third scene holds ten thousand million triangles and can not be drawn the other way at all.
 
-The third scene holds ten thousand million triangles and can not be drawn the other way at all. Its frame is the price of 10.8 million triangles: the model is knobbly down to the size of its triangles, and the builder's simplifier is a plain one, so its coarse levels carry larger errors than a better simplifier would give them and are left later. A larger `errorThreshold` trades detail for time directly.
+The simplifier decides these numbers more than anything else. The same scenes, by what built the model:
+
+| Simplifier | 2 500 × 130 000 | 10 000 × a million | build of the million |
+| --- | --- | --- | --- |
+| the builder's own | 16 ms, 1.3 million triangles | 47 ms, 10.8 million | 19 s |
+| meshoptimizer, `normalWeight` 0.1 (the default) | 22 ms, 3.1 million | 22 ms, 2.6 million | 8 s |
+| meshoptimizer, `normalWeight` 0 | 17 ms, 1.4 million | 18 ms, 1.3 million | 8 s |
+| meshoptimizer, `normalWeight` 0.2 | 32 ms, 6.2 million | 33 ms, 6.5 million | 8 s |
+
+The model is knobbly down to the size of its triangles, which is the hard case for the weight of the normals: every triangle taken out turns some. With 0 the relief is gone from the instances at a distance and they are shaded smooth; from 0.1 on the picture is close to that of the builder's own simplifier. The builder's own draws fewer triangles of the small model close by, where it reports less error than it makes, and many more of the large one far away, where its coarse levels are held up by the outlines of their groups.
+
+Occlusion culling pays by what it hides, and by what the hidden things cost: with the coarse levels of meshoptimizer the instances behind the walls are a few clusters each, and leaving them out is within the noise. With the builder's own simplifier the same scene took 43 ms with occlusion culling and 56 ms without. A larger `errorThreshold` trades detail for time directly.
 
 ## Limits
 

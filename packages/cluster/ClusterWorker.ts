@@ -1,11 +1,14 @@
-import { ClusterBuilder, ClusterBuildInput, ClusterBuildOptions } from './ClusterBuilder';
+import { ClusterBuilder, ClusterBuildInput, ClusterBuildOptions, ClusterSimplifier } from './ClusterBuilder';
 import { ClusterMesh } from './ClusterMesh';
 
 /** The arrays and numbers of a mesh, as they travel between a worker and its page. */
 const FIELDS = ['vertices', 'indices', 'clusters', 'maxTriangles', 'triangleCount', 'levels', 'sphere', 'lodSphere', 'min', 'max', 'materialNames'] as const;
 
-/** What {@link buildClusterMeshInWorker} takes besides the options of the builder. */
-export interface ClusterWorkerOptions extends ClusterBuildOptions {
+/**
+ * What {@link buildClusterMeshInWorker} takes besides the options of the builder. The
+ * simplifier is not among them: a function does not travel, the worker has its own.
+ */
+export interface ClusterWorkerOptions extends Omit<ClusterBuildOptions, 'simplifier'> {
     /**
      * Hand the arrays of the input over to the worker instead of copying them: faster,
      * and the page cannot use them afterwards. Default false.
@@ -32,10 +35,13 @@ let nextBuild = 1;
  * const mesh = await buildClusterMeshInWorker(worker, { positions, normals, uvs, indices });
  * ```
  *
+ * The module simplifies with meshoptimizer, which it brings along; see {@link serveClusterBuilds}
+ * for a worker without it.
+ *
  * A worker builds one mesh at a time and can be used again; `worker.terminate()` when done.
  */
 export function buildClusterMeshInWorker(worker: Worker, input: ClusterBuildInput, options: ClusterWorkerOptions = {}): Promise<ClusterMesh> {
-    const { transfer, ...build } = options;
+    const { transfer, onProgress, ...build } = options;
     const id = nextBuild++;
     return new Promise<ClusterMesh>((resolve, reject) => {
         const done = () => {
@@ -45,6 +51,7 @@ export function buildClusterMeshInWorker(worker: Worker, input: ClusterBuildInpu
         const onMessage = (event: MessageEvent) => {
             const data = event.data;
             if (!data || data.clusterBuild !== id) return;
+            if (data.progress) { onProgress?.(data.progress[0], data.progress[1]); return; }
             done();
             if (data.error) { reject(new Error(data.error)); return; }
             const mesh = new ClusterMesh();
@@ -68,17 +75,30 @@ export function buildClusterMeshInWorker(worker: Worker, input: ClusterBuildInpu
     });
 }
 
+/** What the worker's side decides for every build it runs. */
+export interface ClusterServeOptions {
+    /**
+     * The simplifier of the builds, or the promise of one; the builder's own when missing
+     * or when the promise fails (`meshoptSimplifier()` where WebAssembly is not allowed).
+     */
+    simplifier?: ClusterSimplifier | Promise<ClusterSimplifier>;
+}
+
 /**
  * The worker's side of {@link buildClusterMeshInWorker}: answer every request for a build
- * that arrives at `scope`. The module `@orillusion/cluster/worker` calls it; a worker that
- * does other things as well can call it itself.
+ * that arrives at `scope`. The module `@orillusion/cluster/worker` calls it, with the
+ * simplifier of meshoptimizer; a worker that does other things as well, or wants another
+ * simplifier, can call it itself.
  */
-export function serveClusterBuilds(scope: any = globalThis): void {
-    scope.addEventListener('message', (event: MessageEvent) => {
+export function serveClusterBuilds(scope: any = globalThis, options: ClusterServeOptions = {}): void {
+    const ready = Promise.resolve(options.simplifier).catch((): ClusterSimplifier => undefined);
+    scope.addEventListener('message', async (event: MessageEvent) => {
         const data = event.data;
         if (!data || !data.clusterBuild) return;
         try {
-            const built = ClusterBuilder.build(data.input, data.options);
+            const simplifier = await ready;
+            const onProgress = (level: number, clusters: number) => scope.postMessage({ clusterBuild: data.clusterBuild, progress: [level, clusters] });
+            const built = ClusterBuilder.build(data.input, { ...data.options, simplifier, onProgress });
             const mesh: any = {};
             for (const field of FIELDS) mesh[field] = (built as any)[field];
             const buffers = new Set<ArrayBuffer>();

@@ -33,4 +33,6 @@ Models with several materials (`renderer.materials`, `clusterModelFromObject`), 
 
 The builder alone, without the engine (Node, a worker): `import { ClusterBuilder } from '@orillusion/cluster/builder'`. To build off the main thread of a page: `buildClusterMeshInWorker(worker, input)` with a worker that runs `@orillusion/cluster/worker`.
 
+The coarser levels are made by the builder's own simplifier, or by [meshoptimizer](https://github.com/zeux/meshoptimizer)'s, which is faster and reports its errors truthfully: `ClusterBuilder.build(input, { simplifier: await meshoptSimplifier() })` with `import { meshoptSimplifier } from '@orillusion/cluster/meshopt'`. The worker module and the command line use it; only what imports that module loads the library.
+
 Rigid meshes with opaque or alpha-tested materials. See the guide (`docs/guide/cluster-lod.md` in the repository) for the options and the limits.
