@@ -101,7 +101,7 @@ export let Sprite_shader: string = /*wgsl*/ `
         // real linear values. USE_SRGB_ALBEDO opts out for hardware-
         // decoded textures.
         #if !USE_SRGB_ALBEDO
-            sampled = vec4f(gammaToLiner(sampled.rgb), sampled.a);
+            sampled = vec4f(sRGBToLinear(sampled.rgb), sampled.a);
         #endif
         sampled = sampled * materialUniform.color;
 

@@ -73,8 +73,11 @@ export class BitmapTextureCube extends TextureCube {
         } else {
             this.uploadBaseImages(this.width, images as any);
             for (let i = 0; i < 6; i++) {
-                let t = new BitmapTexture2D(false, this._boundCtx!, this.colorSpace);
-                t.format = this.format;
+                // What the smaller levels are blurred from: the numbers of the picture as
+                // they are, whatever the colour space of the cube. The blur reads and writes
+                // rgba8unorm, and its results are copied into the cube's levels bit for bit.
+                let t = new BitmapTexture2D(false, this._boundCtx!, 'linear');
+                t.format = GPUTextureFormat.rgba8unorm;
                 t.source = images[i] as any;
                 faceTextures[i] = t.getGPUTexture();
             }

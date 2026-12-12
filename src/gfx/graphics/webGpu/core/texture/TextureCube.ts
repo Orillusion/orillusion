@@ -62,6 +62,10 @@ export class TextureCube extends Texture {
         usage: number = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
         sizeCount: number = 1,
     ) {
+        // As Texture.createTextureDescriptor: an sRGB format cannot be bound as storage.
+        if (typeof format === 'string' && format.endsWith('-srgb')) {
+            usage &= ~GPUTextureUsage.STORAGE_BINDING;
+        }
         this.width = width;
         this.height = height;
         this.format = format;

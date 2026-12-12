@@ -40,7 +40,7 @@ export let VideoShader = /*wgsl*/`
         // present, those values land double-encoded → over-bright
         // washed-out video. Decode to linear first, same as the
         // other UnLit-family shaders post-#1.
-        videoColor = vec4f(gammaToLiner(videoColor.rgb), videoColor.a);
+        videoColor = vec4f(sRGBToLinear(videoColor.rgb), videoColor.a);
 
         ORI_ShadingInput.BaseColor = videoColor * materialUniform.baseColor ;
         UnLit();

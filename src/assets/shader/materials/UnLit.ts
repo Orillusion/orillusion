@@ -42,7 +42,7 @@ export let UnLit: string = /*wgsl*/ `
         }
         // Texture color stays in sRGB-encoded numerical form when
         // the user loads a default rgba8unorm BitmapTexture2D —
-        // shader-side gammaToLiner brings it into linear HDR before
+        // shader-side sRGBToLinear brings it into linear HDR before
         // the final ACES TonemapPost + sRGB swapchain encode.
         // Without this, sRGB-encoded values get re-encoded by the
         // swapchain view → washed-out / over-bright look.
@@ -51,7 +51,7 @@ export let UnLit: string = /*wgsl*/ `
         #if USE_SRGB_ALBEDO
             ORI_ShadingInput.BaseColor = color * materialUniform.baseColor ;
         #else
-            color = vec4f(gammaToLiner(color.rgb), color.a);
+            color = vec4f(sRGBToLinear(color.rgb), color.a);
             ORI_ShadingInput.BaseColor = color * materialUniform.baseColor ;
         #endif
 

@@ -83,7 +83,7 @@ export let UnLitTextureArray: string = /*wgsl*/ `
         // sRGB-encoded texture array → decode to linear (matches
         // UnLit / Lambert / Sprite). Skip when hardware-decoded.
         #if !USE_SRGB_ALBEDO
-            color = vec4f(gammaToLiner(color.rgb), color.a);
+            color = vec4f(sRGBToLinear(color.rgb), color.a);
         #endif
         color = color * materialUniform.baseColor * graphicNodeColor ;
         // let color = textureSample(baseMap,baseMapSampler,uv, u32(round(ORI_VertexVarying.index)));

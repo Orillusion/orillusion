@@ -29,6 +29,8 @@
 * **render:** an object removed from the scene is drawn again when it is added back
 * **light:** with `useLogDepth`, a shader that looks up its cluster of point and spot lights takes the slice from the view depth, not from the logarithmic depth
 * **sky:** `EarthAtmRenderer` writes linear colour: it was encoded twice and came out pale
+* **material:** unlit materials, sprites, texture arrays and video decode a plain texture with the exact inverse of the sRGB encode (`sRGBToLinear`), not `pow(c, 2.4)`: a picture drawn unlit was a few steps darker in its mid tones than the picture
+* **texture:** `res.loadTextureCubeMaps(urls, colorSpace = 'srgb')`: a cube of six pictures is decoded when sampled, as the LDR panorama is; it was sampled raw and came out pale. Pass `'linear'` for six pictures of data. A `BitmapTextureCube` in `'srgb'` built from six pictures was not valid before
 * **render:** instanced lit pipelines were invalid (`instanceDrawID` and `irradianceData` shared a binding)
 * **render:** `HiZPass` builds the depth pyramid from the opaque scene's depth buffer, so see-through surfaces no longer occlude
 * **render:** a scene capture with GPU culling on no longer fails to build its first lit pipeline (`SceneCapturePass` now runs after `ReflectionPass`)

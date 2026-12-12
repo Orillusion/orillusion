@@ -401,14 +401,17 @@ export class Res {
      * make sure there are six images in a group,
      * and the order is: [+X, -X, +Y, -Y, +Z, -Z]
      * @param urls 
+     * @param colorSpace what the pictures hold: `'srgb'` (the default) for pictures made
+     * to be looked at, which are decoded when sampled, as {@link loadLDRTextureCube}
+     * does; `'linear'` for data that is to be sampled as it is
      */
-    public async loadTextureCubeMaps(urls: string[]) {
+    public async loadTextureCubeMaps(urls: string[], colorSpace: TextureColorSpace = 'srgb') {
         let url = urls[0];
         if (this._texturePool.has(url)) {
             return this._texturePool.get(url);
         }
 
-        let textureCube = new BitmapTextureCube();
+        let textureCube = new BitmapTextureCube(colorSpace);
         await textureCube.load(urls, this._ctx);
         this._texturePool.set(urls[0], textureCube);
         return textureCube;

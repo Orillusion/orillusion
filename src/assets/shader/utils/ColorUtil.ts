@@ -121,15 +121,13 @@ export let ColorUtil: string = /*wgsl*/ `
         return min(lin2 * 12.92, pow(max(lin2, vec3<f32>(0.00313067)), vec3<f32>(0.416666667)) * vec3<f32>(1.055) - vec3<f32>(0.055));
     }
 
+    // The inverse of the sRGB encode the canvas applies when a frame is presented, channel
+    // by channel: a texture drawn unlit comes out with the numbers it holds.
     fn sRGBToLinear(color : vec3<f32>) -> vec3<f32>
     {
-        let color2 = max(vec3<f32>(6.10352e-5), color);
-        let c = 0.04045;
-        if (color2.r > c && color2.g > c && color2.b > c) {
-            return pow(color2 * (1.0 / 1.055) + 0.0521327, vec3<f32>(2.4));
-        } else {
-            return color2 * (1.0 / 12.92);
-        }
+        let low = color / 12.92;
+        let high = pow((max(color, vec3<f32>(0.0)) + 0.055) / 1.055, vec3<f32>(2.4));
+        return select(high, low, color <= vec3<f32>(0.04045));
     }
 
     fn BlendNormalRNM( n1:vec3f,  n2:vec3f) -> vec3f
