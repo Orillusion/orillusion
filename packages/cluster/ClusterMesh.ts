@@ -6,7 +6,7 @@ export const CLUSTER_VERTEX_STRIDE = 8;
 export const CLUSTER_STRIDE = 16;
 
 const MAGIC = 0x4d4c434f; // "OCLM"
-const VERSION = 2;
+const VERSION = 3;
 
 /** How {@link ClusterMesh.serialize} writes a mesh. */
 export interface ClusterSerializeOptions {
@@ -221,6 +221,50 @@ export class ClusterMesh {
         this.loadedIndices = this.indices.length;
         this.loadedVertices = this.vertexCount;
         this.loadedError = 0;
+    }
+
+    /**
+     * Put the triangles of each cluster in an order in which most continue from an edge
+     * of one of the few before: a file is smaller for it ({@link serialize} names the
+     * edge instead of two corners, and guesses the third from it). {@link ClusterBuilder}
+     * does it. Call it before {@link orderVertices}.
+     */
+    public orderTriangles(): void {
+        const indices = this.indices;
+        const words = new Uint32Array(this.clusters.buffer, this.clusters.byteOffset, this.clusters.length);
+        const owner = new Map<number, number>(), SIDE = 67108864;
+        for (let c = 0; c < this.clusterCount; c++) {
+            const first = words[c * CLUSTER_STRIDE + 14], count = words[c * CLUSTER_STRIDE + 15] & 0xffff;
+            if (count < 3) continue;
+            const old = indices.slice(first, first + count * 3);
+            owner.clear();
+            for (let t = 0; t < count; t++) for (let e = 0; e < 3; e++) owner.set(old[t * 3 + e] * SIDE + old[t * 3 + (e + 1) % 3], t);
+            const done = new Uint8Array(count);
+            // The edges a later triangle may continue from, the latest first; as the file keeps them.
+            let recent: number[] = [];
+            let lowest = 0;
+            for (let emitted = 0; emitted < count; emitted++) {
+                let pick = -1, shared = -1;
+                for (let k = 0; k < recent.length && pick < 0; k += 2) {
+                    const t = owner.get(recent[k + 1] * SIDE + recent[k]);
+                    if (t !== undefined && !done[t]) { pick = t; shared = k; }
+                }
+                if (pick < 0) {
+                    while (done[lowest]) lowest++;
+                    pick = lowest;
+                }
+                done[pick] = 1;
+                const v0 = old[pick * 3], v1 = old[pick * 3 + 1], v2 = old[pick * 3 + 2];
+                indices[first + emitted * 3] = v0; indices[first + emitted * 3 + 1] = v1; indices[first + emitted * 3 + 2] = v2;
+                if (shared < 0) recent.unshift(v2, v0, v1, v2, v0, v1);
+                else {
+                    // The two edges that are new, the shared one being b to a.
+                    const a = recent[shared], b = recent[shared + 1], z = v0 + v1 + v2 - a - b;
+                    recent.unshift(z, b, a, z);
+                }
+                if (recent.length > 32) recent.length = 32;
+            }
+        }
     }
 
     /**
@@ -475,7 +519,8 @@ export class ClusterMesh {
         const raw = await inflate(await source.read(page.bytes));
         if (this.loadedClusters + page.clusters > this.clusterCount || this.loadedIndices + page.indices > this.indices.length
             || this.loadedVertices + page.vertices > this.vertexCount) throw new Error('ClusterMesh: a page holds more than the header says');
-        const data = decodeClusterPage(raw, CLUSTER_STRIDE, page.clusters, page.indices, this.loadedVertices, page.vertices, q);
+        this._rounded ??= new Int32Array(this.vertexCount * 5);
+        const data = decodeClusterPage(raw, CLUSTER_STRIDE, page.clusters, page.indices, this.loadedVertices, page.vertices, q, this._rounded);
         // Rounding moved the corners by up to half a step on each axis.
         const slack = q.step * 0.87;
         const floats = new Float32Array(data.clusters.buffer);
@@ -494,5 +539,9 @@ export class ClusterMesh {
         this.loadedIndices += page.indices;
         this.loadedClusters += page.clusters;
         this.loadedError = this.complete ? 0 : page.error;
+        if (this.complete) this._rounded = null;
     }
+
+    /** The vertices as whole numbers, as the file has them, while it is read: later pages are guessed from earlier ones. */
+    private _rounded: Int32Array | null = null;
 }

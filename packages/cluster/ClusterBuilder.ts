@@ -194,6 +194,7 @@ export class ClusterBuilder {
         let materialCount = 1;
         for (const c of all) if (c.material >= materialCount) materialCount = c.material + 1;
         mesh.materialNames = Array.from({ length: materialCount }, (_, i) => input.materialNames?.[i] ?? '');
+        mesh.orderTriangles();
         mesh.orderVertices();
         mesh.setComplete();
         return mesh;

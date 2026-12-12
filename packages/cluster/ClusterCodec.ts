@@ -1,7 +1,12 @@
 /**
  * How the pages of a cluster mesh file are packed: integers in place of floats, each
- * value as its difference from the one before, the bytes of a kind next to each other,
- * and the whole through deflate.
+ * value as its difference from a guess, the bytes of a kind next to each other, and the
+ * whole through deflate.
+ *
+ * A triangle that continues from an edge of one of the few before it in its cluster names
+ * that edge and one more vertex; a vertex that is new there is guessed to lie across the
+ * edge from the third corner of the other triangle (the parallelogram rule), in place and
+ * in texture coordinates. Other new vertices are guessed to be where the one before is.
  *
  * @internal
  */
@@ -29,7 +34,9 @@ export interface ClusterPageData {
     vertices: Float32Array;
 }
 
-const SECTIONS = 6;
+const SECTIONS = 7;
+/** Edges of the latest triangles of a cluster that the next one may continue from. */
+const EDGES = 16;
 
 class Bytes {
     public data: Uint8Array = new Uint8Array(1024);
@@ -54,19 +61,21 @@ class Bytes {
 }
 
 /**
- * Whole numbers below 2^`bits`, `components` to an element, as differences from the
- * element before: the low bytes of a component together, then its higher bytes.
+ * Whole numbers below 2^`bits`, `components` to an element, as differences from a guess:
+ * the low bytes of a component together, then its higher bytes. Element `i` is guessed
+ * from the three elements `guess[i * 3 ..]` names (a + b - c) where there are such, and
+ * to be the element before otherwise. `at(v, c)` is component `c` of element `v` of the
+ * whole mesh; the elements packed here start at `start`.
  */
-function packDeltas(values: Uint32Array, components: number, bits: number): Uint8Array {
-    const count = values.length / components, width = Math.ceil(bits / 8);
+function packGuessed(at: (v: number, c: number) => number, start: number, count: number, components: number, bits: number, guess: Int32Array | null): Uint8Array {
+    const width = Math.ceil(bits / 8);
     const size = 2 ** bits, half = size / 2;
     const out = new Uint8Array(count * components * width);
     for (let c = 0; c < components; c++) {
-        let last = 0;
         for (let i = 0; i < count; i++) {
-            const v = values[i * components + c];
-            let d = v - last;
-            last = v;
+            let guessed = i > 0 ? at(start + i - 1, c) : 0;
+            if (guess && guess[i * 3] >= 0) guessed = at(guess[i * 3], c) + at(guess[i * 3 + 1], c) - at(guess[i * 3 + 2], c);
+            let d = (at(start + i, c) - guessed) % size;
             // The shorter way round.
             if (d >= half) d -= size; else if (d < -half) d += size;
             const zig = d < 0 ? -d * 2 - 1 : d * 2;
@@ -76,21 +85,24 @@ function packDeltas(values: Uint32Array, components: number, bits: number): Uint
     return out;
 }
 
-function unpackDeltas(bytes: Uint8Array, count: number, components: number, bits: number): Uint32Array {
+/**
+ * The reverse of {@link packGuessed}: into `out`, which holds `stride` numbers for every
+ * element of the whole mesh, the components from `offset` on of the elements from `start`.
+ */
+function unpackGuessed(bytes: Uint8Array, out: Int32Array, stride: number, offset: number, start: number, count: number, components: number, bits: number, guess: Int32Array | null): void {
     const width = Math.ceil(bits / 8), size = 2 ** bits;
     if (bytes.length < count * components * width) throw new Error('ClusterMesh: a page is cut short');
-    const out = new Uint32Array(count * components);
     for (let c = 0; c < components; c++) {
-        let last = 0;
+        const o = offset + c;
         for (let i = 0; i < count; i++) {
             let zig = 0;
             for (let k = 0; k < width; k++) zig += bytes[(c * width + k) * count + i] * 2 ** (8 * k);
             const d = zig % 2 ? -(zig + 1) / 2 : zig / 2;
-            last = (last + d + size) % size;
-            out[i * components + c] = last;
+            let guessed = i > 0 ? out[(start + i - 1) * stride + o] : 0;
+            if (guess && guess[i * 3] >= 0) guessed = out[guess[i * 3] * stride + o] + out[guess[i * 3 + 1] * stride + o] - out[guess[i * 3 + 2] * stride + o];
+            out[(start + i) * stride + o] = (((guessed + d) % size) + size) % size;
         }
     }
-    return out;
 }
 
 /** A direction as a point of the unit octahedron, unfolded onto a square of 2^`bits` steps. */
@@ -137,49 +149,88 @@ export function encodeClusterPage(clusters: Uint32Array, indices: Uint32Array, v
         }
     }
 
-    // Indices: 0 for the vertex no index named yet, 2 and up for one this cluster named
-    // already (counted back from its latest), 1 for any other, whose distance from the
-    // one before it of that kind in the cluster follows in a list of its own.
-    const codes = new Bytes(), refs = new Bytes();
+    // Triangles: 0 for one whose corners follow one by one; else the edge it continues
+    // from (counted back from the latest) and which of its corners comes first, and one
+    // corner follows. A corner: 0 for the vertex no index named yet, 2 and up for one
+    // this cluster named already (counted back from its latest), 1 for any other, whose
+    // distance from the one before it of that kind in the cluster follows in a list of
+    // its own.
+    const triangles = new Bytes(), codes = new Bytes(), refs = new Bytes();
     let next = vertexStart;
     const local = new Map<number, number>();
+    // For each new vertex the three it is guessed from, or -1.
+    const guess = new Int32Array((vertexEnd - vertexStart) * 3).fill(-1);
+    const edges = new Int32Array(EDGES * 3);
+    let head = 0, lastRef = 0;
+    const edge = (a: number, b: number, c: number) => {
+        head = (head + 1) % EDGES;
+        edges[head * 3] = a; edges[head * 3 + 1] = b; edges[head * 3 + 2] = c;
+    };
+    /** Write a corner; true when the vertex is new. */
+    const corner = (v: number): boolean => {
+        const at = local.get(v);
+        if (at !== undefined) {
+            codes.varint(2 + local.size - 1 - at);
+            return false;
+        }
+        local.set(v, local.size);
+        if (v === next) {
+            codes.varint(0);
+            next++;
+            return true;
+        }
+        if (v > next) throw new Error('ClusterMesh: the vertices are not in the order the clusters use them');
+        codes.varint(1);
+        // Vertices met for the first time by one neighbour are near each other in number.
+        const d = v - lastRef;
+        refs.varint(d < 0 ? -d * 2 - 1 : d * 2);
+        lastRef = v;
+        return false;
+    };
     for (let c = clusterStart; c < clusterEnd; c++) {
         const first = clusters[c * stride + 14], count = (clusters[c * stride + 15] & 0xffff) * 3;
         local.clear();
-        let lastRef = next;
-        for (let i = 0; i < count; i++) {
-            const v = indices[first + i];
-            const at = local.get(v);
-            if (at !== undefined) {
-                codes.varint(2 + local.size - 1 - at);
+        edges.fill(-1);
+        lastRef = next;
+        for (let i = 0; i < count; i += 3) {
+            const v = [indices[first + i], indices[first + i + 1], indices[first + i + 2]];
+            let found = -1, turn = 0;
+            for (let k = 0; k < EDGES && found < 0; k++) {
+                const e = ((head - k + EDGES) % EDGES) * 3;
+                if (edges[e] < 0) continue;
+                for (let r = 0; r < 3; r++) {
+                    if (v[r] === edges[e + 1] && v[(r + 1) % 3] === edges[e]) { found = k; turn = r; break; }
+                }
+            }
+            if (found < 0) {
+                triangles.varint(0);
+                for (let j = 0; j < 3; j++) corner(v[j]);
+                edge(v[0], v[1], v[2]); edge(v[1], v[2], v[0]); edge(v[2], v[0], v[1]);
                 continue;
             }
-            if (v === next) {
-                codes.varint(0);
-                next++;
-            } else {
-                if (v > next) throw new Error('ClusterMesh: the vertices are not in the order the clusters use them');
-                codes.varint(1);
-                // Vertices met for the first time by one neighbour are near each other in number.
-                const d = v - lastRef;
-                refs.varint(d < 0 ? -d * 2 - 1 : d * 2);
-                lastRef = v;
-            }
-            local.set(v, local.size);
+            triangles.varint(1 + turn + 3 * found);
+            const e = ((head - found + EDGES) % EDGES) * 3;
+            const a = edges[e], b = edges[e + 1], opposite = edges[e + 2], z = v[(turn + 2) % 3];
+            if (corner(z)) guess.set([a, b, opposite], (z - vertexStart) * 3);
+            edge(a, z, b); edge(z, b, a);
         }
     }
     if (next !== vertexEnd) throw new Error('ClusterMesh: the vertices are not in the order the clusters use them');
 
     const count = vertexEnd - vertexStart;
-    const positions = new Uint32Array(count * 3), normals = new Uint32Array(count * 2), uvs = new Uint32Array(count * 2);
+    const normals = new Uint32Array(count * 2);
     const positionTop = 2 ** q.positionBits - 1, normalTop = 2 ** q.normalBits - 1, uvTop = 2 ** q.uvBits - 1;
     for (let i = 0; i < count; i++) {
         const o = (vertexStart + i) * 8;
-        for (let k = 0; k < 3; k++) positions[i * 3 + k] = Math.min(positionTop, Math.max(0, Math.round((vertices[o + k] - q.origin[k]) / q.step)));
         octEncode(vertices[o + 3], vertices[o + 4], vertices[o + 5], normalTop, normals, i * 2);
-        for (let k = 0; k < 2; k++) uvs[i * 2 + k] = Math.min(uvTop, Math.max(0, Math.round((vertices[o + 6 + k] - q.uvMin[k]) / q.uvStep[k])));
     }
-    const sections = [table, codes.done(), refs.done(), packDeltas(positions, 3, q.positionBits), packDeltas(normals, 2, q.normalBits), packDeltas(uvs, 2, q.uvBits)];
+    // Of any vertex of the mesh: a guess may name one of an earlier page.
+    const position = (v: number, k: number) => Math.min(positionTop, Math.max(0, Math.round((vertices[v * 8 + k] - q.origin[k]) / q.step)));
+    const uv = (v: number, k: number) => Math.min(uvTop, Math.max(0, Math.round((vertices[v * 8 + 6 + k] - q.uvMin[k]) / q.uvStep[k])));
+    const sections = [table, triangles.done(), codes.done(), refs.done(),
+        packGuessed(position, vertexStart, count, 3, q.positionBits, guess),
+        packGuessed((v, k) => normals[(v - vertexStart) * 2 + k], vertexStart, count, 2, q.normalBits, null),
+        packGuessed(uv, vertexStart, count, 2, q.uvBits, guess)];
     let bytes = SECTIONS * 4;
     for (const s of sections) bytes += s.length;
     const out = new Uint8Array(bytes);
@@ -193,9 +244,14 @@ export function encodeClusterPage(clusters: Uint32Array, indices: Uint32Array, v
     return out;
 }
 
-/** The reverse of {@link encodeClusterPage}. */
+/**
+ * The reverse of {@link encodeClusterPage}.
+ * @param rounded five whole numbers for every vertex of the mesh, the place and the texture
+ * coordinates as the file has them: those of the pages before, which this page is guessed
+ * from; those of this page are added
+ */
 export function decodeClusterPage(page: Uint8Array, stride: number, clusterCount: number, indexCount: number,
-    vertexStart: number, vertexCount: number, q: ClusterQuantization): ClusterPageData {
+    vertexStart: number, vertexCount: number, q: ClusterQuantization, rounded: Int32Array): ClusterPageData {
     if (page.length < SECTIONS * 4) throw new Error('ClusterMesh: a page is cut short');
     const lengths = new DataView(page.buffer, page.byteOffset, SECTIONS * 4);
     const sections: Uint8Array[] = [];
@@ -206,7 +262,7 @@ export function decodeClusterPage(page: Uint8Array, stride: number, clusterCount
         sections.push(page.subarray(at, at + length));
         at += length;
     }
-    const [table, codes, refs, positionBytes, normalBytes, uvBytes] = sections;
+    const [table, triangles, codes, refs, positionBytes, normalBytes, uvBytes] = sections;
 
     const n = clusterCount;
     if (table.length < n * 15 * 4) throw new Error('ClusterMesh: a page is cut short');
@@ -225,7 +281,7 @@ export function decodeClusterPage(page: Uint8Array, stride: number, clusterCount
 
     const indices = new Uint32Array(indexCount);
     const local: number[] = [];
-    let next = vertexStart, codeAt = 0, refAt = 0, out = 0;
+    let next = vertexStart, triangleAt = 0, codeAt = 0, refAt = 0, out = 0;
     const varint = (bytes: Uint8Array, from: number): number => {
         // The value, with the place after it in `after`.
         let value = 0, scale = 1;
@@ -239,44 +295,77 @@ export function decodeClusterPage(page: Uint8Array, stride: number, clusterCount
         after = from;
         return value;
     };
-    let after = 0;
+    let after = 0, lastRef = 0, wasNew = false;
+    const end = vertexStart + vertexCount;
+    const corner = (): number => {
+        const code = varint(codes, codeAt);
+        codeAt = after;
+        wasNew = code === 0;
+        let v: number;
+        if (code >= 2) {
+            v = local[local.length - 1 - (code - 2)];
+        } else {
+            if (code === 0) v = next++;
+            else {
+                const zig = varint(refs, refAt);
+                refAt = after;
+                v = lastRef + (zig % 2 ? -(zig + 1) / 2 : zig / 2);
+                lastRef = v;
+            }
+            local.push(v);
+        }
+        if (!(v >= 0 && v < end)) throw new Error('ClusterMesh: a page names a vertex that is not there');
+        return v;
+    };
+    const guess = new Int32Array(vertexCount * 3).fill(-1);
+    const edges = new Int32Array(EDGES * 3);
+    let head = 0;
+    const edge = (a: number, b: number, c: number) => {
+        head = (head + 1) % EDGES;
+        edges[head * 3] = a; edges[head * 3 + 1] = b; edges[head * 3 + 2] = c;
+    };
     for (let c = 0; c < n; c++) {
         const count = (clusters[c * stride + 15] & 0xffff) * 3;
         if (out + count > indexCount) throw new Error('ClusterMesh: a page holds more indices than its header says');
         local.length = 0;
-        let lastRef = next;
-        for (let i = 0; i < count; i++) {
-            const code = varint(codes, codeAt);
-            codeAt = after;
-            let v: number;
-            if (code >= 2) {
-                v = local[local.length - 1 - (code - 2)];
-            } else {
-                if (code === 0) v = next++;
-                else {
-                    const zig = varint(refs, refAt);
-                    refAt = after;
-                    v = lastRef + (zig % 2 ? -(zig + 1) / 2 : zig / 2);
-                    lastRef = v;
-                }
-                local.push(v);
+        edges.fill(-1);
+        lastRef = next;
+        for (let i = 0; i < count; i += 3) {
+            const code = varint(triangles, triangleAt);
+            triangleAt = after;
+            if (code === 0) {
+                const v0 = corner(), v1 = corner(), v2 = corner();
+                indices[out++] = v0; indices[out++] = v1; indices[out++] = v2;
+                edge(v0, v1, v2); edge(v1, v2, v0); edge(v2, v0, v1);
+                continue;
             }
-            if (!(v >= 0 && v < vertexStart + vertexCount)) throw new Error('ClusterMesh: a page names a vertex that is not there');
-            indices[out++] = v;
+            const turn = (code - 1) % 3, found = (code - 1 - turn) / 3;
+            if (found >= EDGES) throw new Error('ClusterMesh: a page names an edge that is not there');
+            const e = ((head - found + EDGES) % EDGES) * 3;
+            const a = edges[e], b = edges[e + 1], opposite = edges[e + 2];
+            if (a < 0) throw new Error('ClusterMesh: a page names an edge that is not there');
+            const z = corner();
+            if (wasNew) guess.set([a, b, opposite], (z - vertexStart) * 3);
+            // The corners in the order they were written down: b, a, z turned back.
+            const turned = [b, a, z];
+            for (let j = 0; j < 3; j++) indices[out++] = turned[(j + 3 - turn) % 3];
+            edge(a, z, b); edge(z, b, a);
         }
     }
-    if (out !== indexCount || next !== vertexStart + vertexCount) throw new Error('ClusterMesh: a page does not hold what its header says');
+    if (out !== indexCount || next !== end) throw new Error('ClusterMesh: a page does not hold what its header says');
 
-    const positions = unpackDeltas(positionBytes, vertexCount, 3, q.positionBits);
-    const normals = unpackDeltas(normalBytes, vertexCount, 2, q.normalBits);
-    const uvs = unpackDeltas(uvBytes, vertexCount, 2, q.uvBits);
+    if (rounded.length < end * 5) throw new Error('ClusterMesh: a page holds more vertices than its header says');
+    unpackGuessed(positionBytes, rounded, 5, 0, vertexStart, vertexCount, 3, q.positionBits, guess);
+    unpackGuessed(uvBytes, rounded, 5, 3, vertexStart, vertexCount, 2, q.uvBits, guess);
+    const normals = new Int32Array(vertexCount * 2);
+    unpackGuessed(normalBytes, normals, 2, 0, 0, vertexCount, 2, q.normalBits, null);
     const normalTop = 2 ** q.normalBits - 1;
     const vertices = new Float32Array(vertexCount * 8);
     for (let i = 0; i < vertexCount; i++) {
-        const o = i * 8;
-        for (let k = 0; k < 3; k++) vertices[o + k] = q.origin[k] + positions[i * 3 + k] * q.step;
+        const o = i * 8, r = (vertexStart + i) * 5;
+        for (let k = 0; k < 3; k++) vertices[o + k] = q.origin[k] + rounded[r + k] * q.step;
         octDecode(normals[i * 2], normals[i * 2 + 1], normalTop, vertices, o + 3);
-        for (let k = 0; k < 2; k++) vertices[o + 6 + k] = q.uvMin[k] + uvs[i * 2 + k] * q.uvStep[k];
+        for (let k = 0; k < 2; k++) vertices[o + 6 + k] = q.uvMin[k] + rounded[r + 3 + k] * q.uvStep[k];
     }
     return { clusters, indices, vertices };
 }
