@@ -193,7 +193,10 @@ export class Material {
      * together.
      */
     public set blendMode(value: BlendMode) {
+        const order = this._defaultSubShader.renderOrder;
         this._defaultSubShader.blendMode = value;
+        // A renderer that has the material already moves to the transparent ones with it.
+        if (this._defaultSubShader.renderOrder !== order) this._notifyRenderClassificationDirty();
     }
 
     /** The depth comparison function of the default sub-shader. */
@@ -223,8 +226,9 @@ export class Material {
      */
     public set transparent(value: boolean) {
         this._defaultSubShader.shaderState.transparent = value;
-        if (value) {
+        if (value && this._defaultSubShader.renderOrder !== 3000) {
             this._defaultSubShader.renderOrder = 3000;
+            this._notifyRenderClassificationDirty();
         }
     }
 

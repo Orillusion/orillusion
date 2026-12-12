@@ -36,6 +36,19 @@ export type CanvasConfig = {
      */
     hdr?: boolean;
     /**
+     * Features of the device the application wants besides those the engine asks for
+     * (`'float32-filterable'`, `'shader-f16'`, `'dual-source-blending'`, ...), for its
+     * own shaders and pipelines. The ones the adapter does not offer are left out:
+     * look at `context3D.device.features` for what was granted.
+     */
+    requiredFeatures?: GPUFeatureName[];
+    /**
+     * Limits of the device the application needs above the defaults, as in
+     * `GPUDeviceDescriptor.requiredLimits`; each is capped at what the adapter offers.
+     * They are merged over the ones the engine asks for.
+     */
+    requiredLimits?: Record<string, number>;
+    /**
      * canvas background image
      * a canvas background when skybox is hide/disabled and CanvasConfig.alpha is true
      */

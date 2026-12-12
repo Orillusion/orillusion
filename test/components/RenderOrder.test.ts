@@ -51,6 +51,19 @@ await test('left alone the order follows the materials', async () => {
     see.object3D.destroy(); solid.object3D.destroy();
 })
 
+await test('a material that becomes blended on a renderer takes the renderer to the transparent ones', async () => {
+    const renderer = add(false, undefined, 'late');
+    await settle(engine, 3);
+    const lists = () => EntityCollect.instance.getRenderNodes(scene, camera);
+    expect(lists().opaqueList.includes(renderer)).tobe(true);
+    renderer.material.blendMode = BlendMode.ALPHA;
+    await settle(engine, 2);
+    expect(renderer.renderOrder).tobe(3000);
+    expect(lists().opaqueList.includes(renderer)).tobe(false);
+    expect(lists().transparentList.includes(renderer)).tobe(true);
+    renderer.object3D.destroy();
+})
+
 await test('transparent renderers are drawn by their order, equal ones as they were added', async () => {
     const made = [add(true, 3005, 'a'), add(true, 3001, 'b'), add(true, 3005, 'c'), add(true, 3001, 'd'), add(true, 3005, 'e')];
     await settle(engine, 3);

@@ -33,4 +33,27 @@ await test('webgpu size', async () => {
 })
 
 
+await test('an application gets the device features and limits it asks for, where the adapter has them', async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    document.body.appendChild(canvas);
+    const probe = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    const offered = probe!.features.has('float32-filterable');
+    const other = await Engine3D.init({
+        canvasConfig: {
+            canvas,
+            requiredFeatures: ['float32-filterable', 'no-such-feature' as any],
+            requiredLimits: { maxColorAttachmentBytesPerSample: 1e9, maxBindGroups: 4, noSuchLimit: 3 },
+        },
+    });
+    const device = other.context3D.device;
+    expect(device.features.has('float32-filterable')).tobe(offered);
+    // more than the adapter has is what the adapter has
+    expect(device.limits.maxColorAttachmentBytesPerSample).tobe(probe!.limits.maxColorAttachmentBytesPerSample);
+    // what the engine asks for itself is still there
+    expect(device.features.has('indirect-first-instance')).tobe(true);
+    expect(device.limits.minUniformBufferOffsetAlignment).tobe(256);
+    canvas.remove();
+})
+
 setTimeout(end, 500)

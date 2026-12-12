@@ -175,8 +175,18 @@ export class Context3D extends CEventDispatcher {
         // adapter offers so KTX2 / Basis textures can stay compressed on the
         // GPU; without any of them they are transcoded to RGBA8.
         const compression = Context3D.TEXTURE_COMPRESSION_FEATURES.filter(f => this.adapter.features.has(f));
+        // What the application asks for itself (see CanvasConfig): the features the
+        // adapter offers, and its limits no higher than the adapter's.
+        const wanted = (canvasConfig?.requiredFeatures ?? []).filter(f => this.adapter.features.has(f));
+        const limits: Record<string, number> = {};
+        for (const [name, value] of Object.entries(canvasConfig?.requiredLimits ?? {})) {
+            const offered = (this.adapter.limits as any)[name];
+            if (typeof offered !== 'number' || typeof value !== 'number') continue;
+            // Alignments are the better the lower they are; everything else the higher.
+            limits[name] = /Alignment$/.test(name) ? Math.max(value, offered) : Math.min(value, offered);
+        }
         this.device = await this.adapter.requestDevice({
-            requiredFeatures: [
+            requiredFeatures: [...new Set<GPUFeatureName>([
                 'bgra8unorm-storage',
                 'depth-clip-control',
                 'depth32float-stencil8',
@@ -185,7 +195,8 @@ export class Context3D extends CEventDispatcher {
                 ...compression,
                 // For GPUProfiler; nothing is measured until it is switched on.
                 ...(this.adapter.features.has('timestamp-query') ? ['timestamp-query' as GPUFeatureName] : []),
-            ],
+                ...wanted,
+            ])],
             requiredLimits: {
                 minUniformBufferOffsetAlignment: 256,
                 maxStorageBufferBindingSize: this.adapter.limits.maxStorageBufferBindingSize,
@@ -199,6 +210,7 @@ export class Context3D extends CEventDispatcher {
                 // A lit mesh that is skinned and has morph targets binds nine
                 // storage buffers, one more than the default limit of eight.
                 maxStorageBuffersPerShaderStage: Math.min(this.adapter.limits.maxStorageBuffersPerShaderStage, 16),
+                ...limits,
             }
         });
         if (!this.device) throw new Error('Your browser does not support WebGPU!');
