@@ -3,7 +3,7 @@ import {
     Engine3D, Scene3D, CameraUtil, HoverCameraController, Object3D, MeshRenderer, LitMaterial, DirectLight, View3D, Color, SkyRenderer, SolidColorSky,
     GeometryBase, VertexAttributeName, InstanceDrawComponent, PlaneGeometry, BoxGeometry,
 } from '@orillusion/core';
-import { ClusterBuilder, ClusterRenderer } from '@orillusion/cluster';
+import { ClusterRenderer, buildClusterMeshInWorker } from '@orillusion/cluster';
 
 // Cluster level of detail: one detailed model, many instances, each drawn piece by piece at
 // the detail its size on screen asks for.
@@ -104,7 +104,10 @@ export class Sample_ClusterLOD {
         let renderer: ClusterRenderer | null = null;
         const start = performance.now();
         if (mode === 'cluster') {
-            const mesh = ClusterBuilder.build(model);
+            // Built in a worker: a million triangles take a while, and the page stays alive.
+            const worker = new Worker(new URL('../../packages/cluster/worker.ts', import.meta.url), { type: 'module' });
+            const mesh = await buildClusterMeshInWorker(worker, model);
+            worker.terminate();
             renderer = holder.addComponent(ClusterRenderer);
             renderer.clusterMesh = mesh;
             renderer.material = material;

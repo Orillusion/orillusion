@@ -1,6 +1,6 @@
 import { test, expect, end } from '../util'
 import { BitmapTexture2D, CameraUtil, Color, DirectLight, Engine3D, LitMaterial, Matrix4, MeshRenderer, Object3D, Scene3D, SphereGeometry, UnLitMaterial, Vector3, View3D } from '@orillusion/core';
-import { ClusterBuilder, ClusterMesh, ClusterRenderer, CLUSTER_STRIDE, clusterModelFromObject } from '@orillusion/cluster';
+import { ClusterBuilder, ClusterMesh, ClusterRenderer, CLUSTER_STRIDE, buildClusterMeshInWorker, clusterModelFromObject } from '@orillusion/cluster';
 import { Baseline, captureGrid, createVisualEngine, settle } from '../visual/VisualHarness';
 
 // What a cluster renderer does beyond drawing one mesh with one material: several
@@ -90,6 +90,33 @@ await test('a mesh of two materials keeps them apart, cluster by cluster, and st
 })
 
 let file: ArrayBuffer;
+
+await test('a worker builds the same mesh, and the page goes on meanwhile', async () => {
+    const worker = new Worker(new URL('../../packages/cluster/worker.ts', import.meta.url), { type: 'module' });
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 5);
+    const input = torus(192, 96);
+    const mesh = await buildClusterMeshInWorker(worker, input);
+    clearInterval(timer);
+    if (ticks < 2) throw new Error('the page stood still while the worker built');
+    // the input was copied, not taken
+    expect(input.positions.length > 0).tobe(true);
+    expect(mesh.complete).tobe(true);
+    expect(mesh.clusterCount).tobe(plain.clusterCount);
+    expect(mesh.triangleCount).tobe(plain.triangleCount);
+    expect(mesh.indices.every((value, i) => value === plain.indices[i])).tobe(true);
+    expect(mesh.vertices.every((value, i) => value === plain.vertices[i])).tobe(true);
+    expect(mesh.sphere[3]).tobe(plain.sphere[3]);
+    // an input that cannot be built is an error here, and the worker lives on
+    let failure = '';
+    try { await buildClusterMeshInWorker(worker, { positions: null as any, indices: [0, 1, 2] }); } catch (e) { failure = String(e); }
+    if (!failure) throw new Error('no error for an input without positions');
+    const taken = torus(48, 24);
+    const small = await buildClusterMeshInWorker(worker, taken, { transfer: true });
+    expect(small.triangleCount).tobe(48 * 24 * 2);
+    expect(taken.positions.length).tobe(0);
+    worker.terminate();
+})
 
 await test('a file is a fraction of the arrays, and reads back as the same mesh within its rounding', async () => {
     file = await plain.serialize();
