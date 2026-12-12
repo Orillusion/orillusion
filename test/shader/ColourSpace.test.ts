@@ -75,6 +75,8 @@ await test('the lines an application patches to keep the colour buffer in screen
         ['earthatm_fs_wgsl', 'color = pow(color, vec3<f32>(2.2));'],
         ['Quad_opaque_frag_wgsl', 'return FragmentOutput(color);'],
         ['Quad_premultiply_frag_wgsl', 'return FragmentOutput(color);'],
+        // and here to tone map each light on its own, with TonemapPost off
+        ['LightingFunction_frag', 'lighting = lighting * att;'],
     ];
     for (const [chunk, line] of anchors) {
         const code = ShaderLib.getShader(chunk);

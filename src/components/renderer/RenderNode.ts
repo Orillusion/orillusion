@@ -94,6 +94,7 @@ export class RenderNode extends ComponentBase {
     protected _ignorePrefilterMap?: boolean;
     protected __renderOrder: number = 0;//cameraDepth + _renderOrder
     protected _renderOrder: number = 0;
+    protected _renderOrderUserSet: boolean = false;
     protected _passInit: Map<PassType, boolean> = new Map<PassType, boolean>();
     /** @internal Bumped whenever a node asks for its passes to be prepared again (see {@link preInit}). */
     public static passInitVersion: number = 0;
@@ -116,7 +117,7 @@ export class RenderNode extends ComponentBase {
 
 
     public init(param?: any) {
-        this.renderOrder = 0;
+        this._applyRenderOrder(0);
         // Don't reset rendererMask here — the default initializer
         // (`_rendererMask = RendererMask.Default`) already covers fresh
         // instances, and subclass constructors (e.g. SkinnedMeshRenderer2
@@ -211,7 +212,22 @@ export class RenderNode extends ComponentBase {
         return this._renderOrder;
     }
 
+    /**
+     * Where the renderer comes among the others; from 3000 on it is drawn with the
+     * transparent ones. Left alone it follows the materials. An order set here stays:
+     * neither new materials nor joining a scene replace it.
+     */
     public set renderOrder(value: number) {
+        this._renderOrderUserSet = true;
+        this._applyRenderOrder(value);
+    }
+
+    /** The order the materials ask for; nothing once one was set through {@link renderOrder}. */
+    protected setAutoRenderOrder(value: number) {
+        if (!this._renderOrderUserSet) this._applyRenderOrder(value);
+    }
+
+    private _applyRenderOrder(value: number) {
         if (value != this._renderOrder) {
             this.isRenderOrderChange = true;
             this.__renderOrder = value;
@@ -255,7 +271,7 @@ export class RenderNode extends ComponentBase {
             }
         }
         // this.renderOrder = transparent ? this.renderOrder : sort;
-        this.renderOrder = sort;
+        this.setAutoRenderOrder(sort);
 
         if (!this._readyPipeline) {
             this.initPipeline();
@@ -330,7 +346,7 @@ export class RenderNode extends ComponentBase {
                 sort = sort > pass.renderOrder ? sort : pass.renderOrder;
             }
         }
-        this.renderOrder = sort;
+        this.setAutoRenderOrder(sort);
         // Re-cast derived passes so an alphaMode/oitMode flip that
         // newly demands a pass (e.g. oitMode going 'sorted' → 'weighted'
         // needs an OIT_ACCUM pass that didn't exist while the material
@@ -390,7 +406,7 @@ export class RenderNode extends ComponentBase {
                 }
                 this.castNeedPass();
             }
-            this.renderOrder = sort;
+            this.setAutoRenderOrder(sort);
 
             if (this.enable && this.transform && this.transform.scene3D) {
                 EntityCollect.instance.addRenderNode(this.transform.scene3D, this);

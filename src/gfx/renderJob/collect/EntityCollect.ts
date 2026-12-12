@@ -320,6 +320,19 @@ export class EntityCollect {
 
     // sort renderers by renderOrder and camera depth
     public autoSortRenderNodes(scene: Scene3D): this {
+        // The opaque ones by their order alone, when one of them got another
+        // (equal orders stay as they were added).
+        const opaqueList: RenderNode[] = this._op_RenderNodes.get(scene);
+        if (opaqueList) {
+            let changed = false;
+            for (const renderNode of opaqueList) {
+                if (renderNode.isRenderOrderChange) {
+                    renderNode.isRenderOrderChange = false;
+                    changed = true;
+                }
+            }
+            if (changed) opaqueList.sort((a: RenderNode, b: RenderNode) => a.renderOrder - b.renderOrder);
+        }
         let renderList: RenderNode[] = this._tr_RenderNodes.get(scene);
         if (!renderList)
             return;
@@ -369,7 +382,7 @@ export class EntityCollect {
                 renderNode.isRenderOrderChange = false;
             }
             renderList.sort((a: RenderNode, b: RenderNode) => {
-                return a['__renderOrder'] > b['__renderOrder'] ? 1 : -1;
+                return a['__renderOrder'] - b['__renderOrder'];
             });
         }
         return this;
