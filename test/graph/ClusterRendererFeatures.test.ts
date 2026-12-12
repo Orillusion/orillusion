@@ -214,6 +214,37 @@ await test('and does so where a draw cannot start at an instance of its own', as
     await settle(engine, 4);
 })
 
+await test('two renderers share a material, each drawing its own instances; one goes and the other stays', async () => {
+    const shared = unlit(1, 0, 0);
+    const at = (x: number) => { const m = new Matrix4().identity(); m.rawData[0] = m.rawData[5] = m.rawData[10] = 0.8; m.rawData[12] = x; return [m]; };
+    const make = (x: number) => {
+        const object = new Object3D();
+        const renderer = object.addComponent(ClusterRenderer);
+        renderer.clusterMesh = plain;
+        renderer.material = shared;
+        renderer.setInstances(at(x));
+        scene.addChild(object);
+        return object;
+    };
+    const left = make(-1.7), right = make(1.7);
+    const both = await shot();
+    noErrors();
+    if (count(both, 0, 8, isRed) < 4 || count(both, 8, 16, isRed) < 4) throw new Error('expected a ring on each side: ' + rows(both));
+    left.destroy();
+    const one = await shot();
+    noErrors();
+    if (count(one, 0, 7, isRed) > 0 || count(one, 8, 16, isRed) < 4) throw new Error('expected the right ring alone: ' + rows(one));
+    // and the other way round: the one that was made last goes
+    const again = make(-1.7);
+    await settle(engine, 4);
+    right.destroy();
+    const other = await shot();
+    noErrors();
+    if (count(other, 0, 8, isRed) < 4 || count(other, 9, 16, isRed) > 0) throw new Error('expected the left ring alone: ' + rows(other));
+    again.destroy();
+    await settle(engine, 4);
+})
+
 await test('an instance has a colour of its own, and can be hidden', async () => {
     const object = new Object3D();
     const renderer = object.addComponent(ClusterRenderer);

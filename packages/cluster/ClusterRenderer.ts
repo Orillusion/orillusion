@@ -94,11 +94,10 @@ const PULL_GROUP: { [passType: number]: number } = {
  * Of a mesh that is fetched on demand ({@link ClusterMesh.open}) the renderer asks for
  * finer levels when the view camera comes closer than what is there allows.
  *
- * The mesh is rigid: no skin, no morph targets. The materials are opaque or alpha-tested,
- * and belong to this renderer alone: they carry the renderer's buffers, so neither a
- * `MeshRenderer` nor another cluster renderer can share them (give each a
- * `material.clone()`). Materials built on the engine's standard vertex stage work
- * (`LitMaterial`, `UnLitMaterial`).
+ * The mesh is rigid: no skin, no morph targets. The materials are opaque or alpha-tested.
+ * Cluster renderers can share a material; a `MeshRenderer` cannot use the material of a
+ * cluster renderer (give it a `material.clone()`). Materials built on the engine's
+ * standard vertex stage work (`LitMaterial`, `UnLitMaterial`).
  *
  * @group Components
  */
@@ -804,16 +803,24 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
                 const declarations = ClusterRenderer._declarations[`${group}:${base}`] ??= ClusterPull(group, base);
                 // The colour of an instance arrives as the colour of its vertices.
                 if (this._useColors && !material.vertexColors) material.vertexColors = true;
-                const owner = ClusterRenderer._materialOwners.get(material);
-                if (owner !== this) {
-                    if (owner && !owner.isDestroyed && owner.materials.includes(material) && !ClusterRenderer._warnedShared) {
-                        ClusterRenderer._warnedShared = true;
-                        console.warn('ClusterRenderer: a material is used by two cluster renderers, and only one of them will be drawn with it. Give each renderer a material.clone().');
-                    }
-                    ClusterRenderer._materialOwners.set(material, this);
-                }
+                // A material may be shared by renderers: its passes hold the buffers of the
+                // first of them in a frame, and each draws with a bind group of its own.
+                let owner = ClusterRenderer._materialOwners.get(material);
+                if (!owner) ClusterRenderer._materialOwners.set(material, owner = { renderer: this, frame: Time.frame });
+                else if (owner.frame !== Time.frame || owner.renderer.isDestroyed) { owner.renderer = this; owner.frame = Time.frame; }
                 const passes = material.getPass(passType);
                 if (!passes) continue;
+                if (owner.renderer !== this) {
+                    // Where the entries of a material start is part of the code of the pass,
+                    // on a device whose draws cannot start at an instance of their own.
+                    this._refused[index] = passes.some(pass => pass.defineValue['ORI_VERTEX_PULL_DECL'] !== declarations);
+                    if (this._refused[index] && !ClusterRenderer._warnedShared) {
+                        ClusterRenderer._warnedShared = true;
+                        console.warn('ClusterRenderer: on this device (no indirect-first-instance) two cluster renderers can share a material only at the same place of their materials and with the same maxDrawnClusters. One of them is not drawn; give it a material.clone().');
+                    }
+                    continue;
+                }
+                this._refused[index] = false;
                 for (const pass of passes) {
                     // The code first: a pass rebuilds when a define changes, and has to find it.
                     pass.setDefine('ORI_VERTEX_PULL_DECL', declarations as any);
@@ -829,24 +836,58 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     }
 
     private static _declarations: { [key: string]: string } = {};
-    private static _materialOwners: WeakMap<object, ClusterRenderer> = new WeakMap();
+    /** The renderer whose buffers the passes of a material hold, and the frame it put them there. */
+    private static _materialOwners: WeakMap<object, { renderer: ClusterRenderer, frame: number }> = new WeakMap();
     private static _warnedShared: boolean = false;
+    /** Materials, by their place, this renderer cannot draw with (see nodeUpdate). */
+    private _refused: boolean[] = [];
+    private _pullGroups: WeakMap<object, { layout: GPUBindGroupLayout, buffers: GPUBuffer[], group: GPUBindGroup }> = new WeakMap();
+
+    /** The buffers of this renderer as the bind group a pass keeps for them. */
+    private _pullGroupOf(ctx: Context3D, pass: any, index: number): GPUBindGroup | null {
+        const layout: GPUBindGroupLayout = pass.bindGroupLayouts?.[index];
+        const infos: { varName: string, binding: number }[] = pass.shaderReflection?.groups?.[index];
+        if (!layout || !infos || !this._meshBuffers || !this._instances || !this._draws) return null;
+        const named: { [name: string]: GPUBuffer } = {
+            clusterVertices: this._meshBuffers.vertices.buffer, clusterIndices: this._meshBuffers.indices.buffer,
+            clusterInstances: this._instances.buffer, clusterDraws: this._draws.buffer,
+        };
+        const buffers = Object.values(named);
+        let entry = this._pullGroups.get(pass);
+        if (!entry || entry.layout !== layout || entry.buffers.some((buffer, i) => buffer !== buffers[i])) {
+            const entries: GPUBindGroupEntry[] = [];
+            for (const info of infos) {
+                if (!info) continue;
+                if (!named[info.varName]) return null;
+                entries.push({ binding: info.binding, resource: { buffer: named[info.varName] } });
+            }
+            // Draws that were recorded with the old group are recorded again.
+            if (entry) pass._bindingVersion++;
+            entry = { layout, buffers, group: ctx.device.createBindGroup({ label: 'Cluster buffers', layout, entries }) };
+            this._pullGroups.set(pass, entry);
+        }
+        return entry.group;
+    }
 
     private _draw(view: View3D, passType: PassType, camera: Camera3D | null | undefined, encoder: GPURenderPassEncoder, args: GPUBuffer | null = this._argsFor(camera)): void {
         if (!this.enable || !this._geometry || PULL_GROUP[passType] === undefined) return;
         if (!args) return;
-        const gpu = view.engine3D.context3D.gpuContext;
+        const ctx = view.engine3D.context3D, gpu = ctx.gpuContext;
         const materials = this.materials, count = Math.min(materials.length, this._mesh?.materialCount ?? 0);
         for (let index = 0; index < count; index++) {
             const material = materials[index];
+            if (this._refused[index]) continue;
             if (!material.castShadow && (passType === PassType.SHADOW || passType === PassType.POINT_SHADOW)) continue;
             const passes = material.getPass(passType);
             if (!passes) continue;
             for (const pass of passes) {
                 // A pass that was not told where its vertices come from draws nothing.
                 if (!pass.pipeline || !pass.defineValue['USE_VERTEX_PULL']) continue;
+                const own = this._pullGroupOf(ctx, pass, PULL_GROUP[passType]);
+                if (!own) continue;
                 gpu.bindGeometryBuffer(encoder, this._geometry);
                 gpu.bindPipeline(encoder, pass);
+                encoder.setBindGroup(PULL_GROUP[passType], own);
                 encoder.drawIndirect(args, (ARGS_HEAD + index * 4) * 4);
                 gpu.drawCount++;
             }
