@@ -1,7 +1,7 @@
 import { Stats } from '@orillusion/stats'
 import {
     Engine3D, Scene3D, CameraUtil, HoverCameraController, Object3D, MeshRenderer, LitMaterial, DirectLight, View3D, Color, SkyRenderer, SolidColorSky,
-    GeometryBase, VertexAttributeName, InstanceDrawComponent, PlaneGeometry,
+    GeometryBase, VertexAttributeName, InstanceDrawComponent, PlaneGeometry, BoxGeometry,
 } from '@orillusion/core';
 import { ClusterBuilder, ClusterRenderer } from '@orillusion/cluster';
 
@@ -11,7 +11,9 @@ import { ClusterBuilder, ClusterRenderer } from '@orillusion/cluster';
 //   ?mode=instanced  the same model through InstanceDrawComponent: every triangle of every
 //                    instance in view, to compare (use fewer instances or a smaller model)
 // Other parameters: ?instances=2500, ?nu=362 (the model has nu * nu triangles: 362 is 130 000,
-// 1024 a million, which takes some twenty seconds to build), ?threshold=1 (error allowed, in pixels), ?shadow=1.
+// 1024 a million, which takes some twenty seconds to build), ?threshold=1 (error allowed, in pixels), ?shadow=1,
+// ?walls=1 (a wall after every fourth row, and the camera low: most instances are behind one),
+// ?occlusion=0 (draw what is hidden behind the walls and other instances as well).
 export class Sample_ClusterLOD {
     scene: Scene3D;
 
@@ -24,6 +26,7 @@ export class Sample_ClusterLOD {
         const nu = Number(query.get('nu') ?? 362);
         const threshold = Number(query.get('threshold') ?? 1);
         const shadow = query.get('shadow') === '1';
+        const walls = query.get('walls') === '1';
 
         const engine = await Engine3D.init({ setting: { pick: { enable: false }, shadow: { enable: shadow } } as any });
         this.scene = new Scene3D();
@@ -34,7 +37,7 @@ export class Sample_ClusterLOD {
         const camera = CameraUtil.createCamera3D(null, this.scene);
         camera.perspective(60, engine.aspect, 0.5, 6000);
         const controller = camera.object3D.addComponent(HoverCameraController);
-        controller.setCamera(35, -18, Math.min(side * spacing * 0.45, 400));
+        controller.setCamera(walls ? 0 : 35, walls ? -7 : -18, Math.min(side * spacing * 0.45, 400));
         controller.maxDistance = 5000;
 
         const lightObj = new Object3D();
@@ -53,6 +56,21 @@ export class Sample_ClusterLOD {
         floor.castShadow = false;
         floorObj.y = -0.75;
         this.scene.addChild(floorObj);
+
+        if (walls) {
+            const brick = new LitMaterial();
+            brick.baseColor = new Color(0.6, 0.5, 0.42, 1); brick.roughness = 0.9; brick.metallic = 0;
+            const geometry = new BoxGeometry(side * spacing, 4.5, 0.3);
+            for (let row = 4; row < side; row += 4) {
+                const wallObj = new Object3D();
+                const wall = wallObj.addComponent(MeshRenderer);
+                wall.geometry = geometry;
+                wall.material = brick;
+                wall.castShadow = shadow;
+                wallObj.y = 1.5; wallObj.z = (row - side / 2) * spacing;
+                this.scene.addChild(wallObj);
+            }
+        }
 
         const view = new View3D();
         view.scene = this.scene;
@@ -92,6 +110,7 @@ export class Sample_ClusterLOD {
             renderer.material = material;
             renderer.errorThreshold = threshold;
             renderer.castShadow = shadow;
+            renderer.occlusionCulling = query.get('occlusion') !== '0';
             renderer.maxDrawnClusters = 1 << 18;
             renderer.setInstances(matrices);
             label.textContent = `${mesh.triangleCount.toLocaleString()} triangles in ${mesh.clusterCount} clusters, ${mesh.levels} levels, built in ${((performance.now() - start) / 1000).toFixed(1)} s`;
@@ -125,6 +144,7 @@ export class Sample_ClusterLOD {
             if (renderer) {
                 const stats = await renderer.readStats();
                 if (stats) label.textContent = `${head}${instances.toLocaleString()} instances = ${total.toLocaleString()} triangles\ndrawn: ${stats.clusters.toLocaleString()} clusters, ${stats.triangles.toLocaleString()} triangles`
+                    + (stats.occludedInstances || stats.occludedClusters ? `, hidden: ${stats.occludedInstances.toLocaleString()} instances and ${stats.occludedClusters.toLocaleString()} clusters` : '')
                     + (stats.wanted > stats.clusters ? `  (${(stats.wanted - stats.clusters).toLocaleString()} clusters did not fit)` : '');
             } else {
                 label.textContent = `${instances.toLocaleString()} instances = ${total.toLocaleString()} triangles, all of those in view drawn`;
@@ -133,7 +153,7 @@ export class Sample_ClusterLOD {
             if (renderer) top.__benchNote = (window as any).__benchNote = label.textContent!.split('\n').pop();
             top.__benchReady = (window as any).__benchReady = true;
         };
-        setTimeout(report, 500);
+        setTimeout(report, 1500);
         setInterval(report, 1000);
     }
 

@@ -14,12 +14,24 @@
  * only the start is there: its finest clusters so far are drawn whatever their error.
  *
  * `args` holds, as 32-bit words: the clusters found (which may be more than the region
- * holds), the triangles found, the clusters drawn, five unused; then four draw arguments
- * for each material; then, for each material, its entries; then where its next entry goes.
+ * holds), the triangles found, the clusters drawn, one unused, the instances and the
+ * clusters the second look found hidden, two unused; then four draw arguments for each
+ * material; then, for each material, its entries; then where its next entry goes.
+ *
+ * With `occlusion` the view camera also leaves out what is hidden behind the opaque
+ * scene. The first look (`CsMain`) tests the box around an instance, then around each
+ * cluster it would draw, against the depth pyramid of the previous frame, and notes what
+ * that hid in `late`: its count, an unused word, then pairs of an instance and a cluster
+ * (or `ALL`, for an instance hidden as a whole). Once the opaque scene of the frame is
+ * drawn and the pyramid built from it, the second look (`CsLate`) tests the noted ones
+ * against it, and what is in view after all is drawn then. So nothing is missing in a
+ * frame, however the camera or the occluders moved; and a cluster that is drawn is in
+ * the pyramid, which holds nothing nearer than it in its place, so it stays drawn.
  *
  * @internal
  */
-export const ClusterCull_cs: string = /*wgsl*/ `
+export function ClusterCull_cs(occlusion: boolean): string {
+    return /*wgsl*/ `
     struct Settings {
         // xyz = inward normal, w = offset
         frustumPlanes: array<vec4<f32>, 6>,
@@ -48,7 +60,18 @@ export const ClusterCull_cs: string = /*wgsl*/ `
         // Entries each material has room for, where draws cannot start at an instance
         // of their own; 0 where they can, and the materials share the region as it comes.
         slots: u32,
+        // The view-projection the depth pyramid was drawn with, and the size of the pyramid.
+        hizViewProj: mat4x4<f32>,
+        hizSize: vec2<f32>,
+        hizMips: u32,
+        // 0: nothing is tested against the pyramid. 1: the first look; what is hidden is
+        // noted. 2: the second look; what is hidden is counted.
+        occlusion: u32,
+        // Pairs the notes have room for.
+        lateCapacity: u32,
     };
+
+    const ALL = 0xffffffffu;
 
     struct Instance {
         matrix: mat4x4<f32>,
@@ -100,24 +123,96 @@ export const ClusterCull_cs: string = /*wgsl*/ `
         return error * settings.lod.x / distance;
     }
 
-    @compute @workgroup_size(64)
-    fn CsMain(@builtin(global_invocation_id) id: vec3<u32>) {
-        let i = id.x;
-        if (i >= settings.instances) {
-            return;
+${occlusion ? /*wgsl*/ `
+    @group(0) @binding(6) var hizTex: texture_2d<f32>;
+    @group(0) @binding(7) var<storage, read_write> late: array<atomic<u32>>;
+
+    // Whether the box around a sphere is behind everything the pyramid has in its place
+    // (as GPUFrustumCull_cs tests the box of a mesh).
+    fn occluded(center: vec3<f32>, radius: f32) -> bool {
+        var lo = vec3<f32>(1.0e30);
+        var hi = vec3<f32>(-1.0e30);
+        for (var c = 0u; c < 8u; c = c + 1u) {
+            let corner = center + radius * vec3<f32>(
+                select(-1.0, 1.0, (c & 1u) != 0u),
+                select(-1.0, 1.0, (c & 2u) != 0u),
+                select(-1.0, 1.0, (c & 4u) != 0u),
+            );
+            let clip = settings.hizViewProj * vec4<f32>(corner, 1.0);
+            // touching the camera plane of that frame: no usable footprint
+            if (clip.w <= 1.0e-4) { return false; }
+            let ndc = clip.xyz / clip.w;
+            lo = min(lo, ndc);
+            hi = max(hi, ndc);
         }
+        // Nothing is known about what was outside that frame's view.
+        if (lo.z < 0.0 || lo.x < -1.0 || hi.x > 1.0 || lo.y < -1.0 || hi.y > 1.0) { return false; }
+        let pLo = vec2<f32>(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * settings.hizSize;
+        let pHi = vec2<f32>(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * settings.hizSize;
+        // The mip whose texels are at least as large as the footprint: the footprint
+        // then touches at most 2 x 2 of them.
+        let extent = max(pHi.x - pLo.x, pHi.y - pLo.y);
+        let mip = u32(clamp(ceil(log2(max(extent, 1.0))), 0.0, f32(settings.hizMips - 1u)));
+        let last = vec2<i32>(textureDimensions(hizTex, mip)) - vec2<i32>(1);
+        let tLo = clamp(vec2<i32>(pLo) >> vec2<u32>(mip), vec2<i32>(0), last);
+        let tHi = clamp(vec2<i32>(pHi) >> vec2<u32>(mip), vec2<i32>(0), last);
+        let farthest = max(
+            max(textureLoad(hizTex, tLo, mip).r, textureLoad(hizTex, vec2<i32>(tHi.x, tLo.y), mip).r),
+            max(textureLoad(hizTex, vec2<i32>(tLo.x, tHi.y), mip).r, textureLoad(hizTex, tHi, mip).r),
+        );
+        return lo.z > farthest;
+    }
+
+    // True when the cluster (or, with ALL, the instance) is not to be drawn by this look.
+    fn hidden(center: vec3<f32>, radius: f32, instance: u32, cluster: u32) -> bool {
+        if (settings.occlusion == 0u || !occluded(center, radius)) {
+            return false;
+        }
+        if (settings.occlusion == 2u) {
+            atomicAdd(&args[select(5u, 4u, cluster == ALL)], 1u);
+            return true;
+        }
+        // Without room for the note it is drawn.
+        let slot = atomicAdd(&late[0], 1u);
+        if (slot >= settings.lateCapacity) {
+            return false;
+        }
+        atomicStore(&late[2u + slot * 2u], instance);
+        atomicStore(&late[3u + slot * 2u], cluster);
+        return true;
+    }
+` : /*wgsl*/ `
+    fn hidden(center: vec3<f32>, radius: f32, instance: u32, cluster: u32) -> bool {
+        return false;
+    }
+`}
+    // The most a matrix stretches a vector (Gershgorin's bound; see InstanceCull_cs).
+    fn stretch(m: mat4x4<f32>) -> f32 {
+        let c0 = m[0].xyz; let c1 = m[1].xyz; let c2 = m[2].xyz;
+        let d01 = abs(dot(c0, c1)); let d02 = abs(dot(c0, c2)); let d12 = abs(dot(c1, c2));
+        return sqrt(max(dot(c0, c0) + d01 + d02, max(dot(c1, c1) + d01 + d12, dot(c2, c2) + d02 + d12)));
+    }
+
+    fn emit(i: u32, cluster: Cluster) {
+        let slot = atomicAdd(&args[0], 1u);
+        if (slot < settings.capacity) {
+            found[slot] = Draw(i, cluster.first, cluster.triangles, settings.model);
+            atomicAdd(&args[1], cluster.triangles & 0xffffu);
+            atomicAdd(&args[8u + 4u * settings.materials + (cluster.triangles >> 16u)], 1u);
+        }
+    }
+
+    // What is to be drawn of one instance.
+    fn visit(i: u32) {
         let instance = instances[i];
         if (instance.color.w < 0.0) {
             return;
         }
         let m = settings.objectMatrix * instance.matrix;
-        // The most the matrix stretches a vector (Gershgorin's bound; see InstanceCull_cs).
-        let c0 = m[0].xyz; let c1 = m[1].xyz; let c2 = m[2].xyz;
-        let d01 = abs(dot(c0, c1)); let d02 = abs(dot(c0, c2)); let d12 = abs(dot(c1, c2));
-        let scale = sqrt(max(dot(c0, c0) + d01 + d02, max(dot(c1, c1) + d01 + d12, dot(c2, c2) + d02 + d12)));
+        let scale = stretch(m);
         let center = (m * vec4<f32>(settings.sphere.xyz, 1.0)).xyz;
         let radius = settings.sphere.w * scale;
-        if (outside(center, radius)) {
+        if (outside(center, radius) || hidden(center, radius, i, ALL)) {
             return;
         }
 
@@ -151,18 +246,39 @@ export const ClusterCull_cs: string = /*wgsl*/ `
                 }
             }
             let at = (m * vec4<f32>(cluster.cull.xyz, 1.0)).xyz;
-            if (outside(at, cluster.cull.w * scale)) {
+            if (outside(at, cluster.cull.w * scale) || hidden(at, cluster.cull.w * scale, i, c)) {
                 continue;
             }
-            let slot = atomicAdd(&args[0], 1u);
-            if (slot < settings.capacity) {
-                found[slot] = Draw(i, cluster.first, cluster.triangles, settings.model);
-                atomicAdd(&args[1], cluster.triangles & 0xffffu);
-                atomicAdd(&args[8u + 4u * settings.materials + (cluster.triangles >> 16u)], 1u);
-            }
+            emit(i, cluster);
         }
     }
 
+    @compute @workgroup_size(64)
+    fn CsMain(@builtin(global_invocation_id) id: vec3<u32>) {
+        if (id.x < settings.instances) {
+            visit(id.x);
+        }
+    }
+${occlusion ? /*wgsl*/ `
+    // The second look: one thread for each note of the first.
+    @compute @workgroup_size(64)
+    fn CsLate(@builtin(global_invocation_id) id: vec3<u32>) {
+        if (id.x >= min(atomicLoad(&late[0]), settings.lateCapacity)) {
+            return;
+        }
+        let i = atomicLoad(&late[2u + id.x * 2u]);
+        let c = atomicLoad(&late[3u + id.x * 2u]);
+        if (c == ALL) {
+            visit(i);
+            return;
+        }
+        let m = settings.objectMatrix * instances[i].matrix;
+        let cluster = clusters[c];
+        if (!hidden((m * vec4<f32>(cluster.cull.xyz, 1.0)).xyz, cluster.cull.w * stretch(m), i, c)) {
+            emit(i, cluster);
+        }
+    }
+` : ''}
     // After the counts are complete: where the entries of each material go, and how many
     // instances its draw has.
     @compute @workgroup_size(1)
@@ -203,3 +319,4 @@ export const ClusterCull_cs: string = /*wgsl*/ `
         draws[settings.offset + at] = draw;
     }
 `;
+}

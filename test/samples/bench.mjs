@@ -35,6 +35,8 @@ const CASES = [
     ['20 000 meshes behind walls, GPU culling with occlusion', './benchmark/Sample_GPUCull.ts', 'gpuCull=1&occlusion=1'],
     ['cluster LOD, 10 000 instances of a million triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=10000&nu=1024'],
     ['cluster LOD, 2 500 instances of 130 000 triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=2500&nu=362'],
+    ['cluster LOD behind walls, 10 000 instances of a million triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=10000&nu=1024&walls=1'],
+    ['cluster LOD behind walls without occlusion culling, 10 000 instances of a million triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=10000&nu=1024&walls=1&occlusion=0'],
     ['no LOD, 2 500 instances of 130 000 triangles', './benchmark/Sample_ClusterLOD.ts', 'mode=instanced&instances=2500&nu=362'],
     ['draw calls', './benchmark/Sample_drawCall.ts', ''],
     ['instanced draw calls', './benchmark/Sample_InstancedrawCall.ts', ''],

@@ -1,11 +1,14 @@
 import {
     BoundingBox, Camera3D, CameraCullHooks, CameraCulled, ClusterLightingBuffer, Context3D, GeometryBase, Matrix4, MeshRenderer,
-    PassType, Reference, RenderContext, RendererPassState, StorageGPUBuffer, Time, Vector3, VertexAttributeName, View3D,
+    PassType, RTResourceMap, Reference, RenderContext, RendererPassState, StorageGPUBuffer, Time, Vector3, VertexAttributeName, View3D,
+    HIZ_PYRAMID,
 } from '@orillusion/core';
 import { invertAffine } from './ClusterGeometry';
 import { ClusterMesh, CLUSTER_STRIDE, CLUSTER_VERTEX_STRIDE } from './ClusterMesh';
 import { ClusterCull_cs } from './shader/ClusterCull_cs';
 import { ClusterPull } from './shader/ClusterPull';
+
+const CULL_PLAIN = {}, CULL_OCCLUSION = {};
 
 /** The buffers of a mesh on one device, shared by the renderers that draw it. */
 interface MeshBuffers {
@@ -25,19 +28,27 @@ interface CullRegion {
     args: GPUBuffer;
     settings: GPUBuffer;
     bindGroup: GPUBindGroup | null;
+    /** With the depth pyramid and the notes of what it hid, for a camera that tests against it. */
+    occlusionGroup: GPUBindGroup | null;
 }
 
 /** What {@link ClusterRenderer.readStats} reports. */
 export interface ClusterStats {
-    /** Clusters drawn. */
+    /** Clusters drawn, those of the second look included. */
     clusters: number;
     /** Clusters that should have been drawn; more than `clusters` when {@link ClusterRenderer.maxDrawnClusters} is too small. */
     wanted: number;
     /** Triangles drawn. */
     triangles: number;
+    /** Of `clusters`: hidden in the frame before, found in view and drawn by the second look. */
+    late: number;
+    /** Instances in the frustum that were left out as a whole, hidden behind the opaque scene. */
+    occludedInstances: number;
+    /** Clusters of the other instances that were left out, hidden behind the opaque scene. */
+    occludedClusters: number;
 }
 
-const SETTINGS_BYTES = 256;
+const SETTINGS_BYTES = 352;
 /** Words of the draw arguments before those of the first material. */
 const ARGS_HEAD = 8;
 /** Floats per instance: a matrix and a colour. */
@@ -97,6 +108,20 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     /** How far the drawn surface may be from the original, in pixels. */
     public errorThreshold: number = 1;
 
+    /**
+     * Leave out, for the view camera, the instances and clusters that are hidden behind
+     * the opaque scene (the clusters of this renderer and of others included). They are
+     * tested against the depth of the previous frame; what that hid is tested again once
+     * the opaque scene of this frame is drawn, and drawn then if it came into view, so
+     * nothing appears a frame late. What is drawn that way is missing from the scene
+     * color pyramid (what refraction shows) for that one frame.
+     *
+     * Not done with `setting.render.useLogDepth`, nor on a device without
+     * `indirect-first-instance`. Shadow cameras, probes and captures draw everything
+     * in their frustum.
+     */
+    public occlusionCulling: boolean = true;
+
     private _mesh: ClusterMesh | null = null;
     private _meshBuffers: MeshBuffers | null = null;
     private _meshCtx: Context3D | null = null;
@@ -116,6 +141,13 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     private readonly _regionCount: number = Math.max(1, ClusterRenderer.CULL_CAMERAS);
     private _regions: CullRegion[] = [];
     private _culledCameras: Map<Camera3D, number> = new Map();
+    /** What the first look found hidden: a count, then pairs of an instance and a cluster. */
+    private _late: GPUBuffer | null = null;
+    private _lateRegion: CullRegion | null = null;
+    /** The frame the first look of the view camera noted what was hidden, and that camera. */
+    private _lateFrame: number = -1;
+    private _lateCamera: Camera3D | null = null;
+    private _hizTexture: GPUTexture | null = null;
     private _culledFrame: number = -1;
     private _hookScene: any = null;
 
@@ -161,6 +193,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         // Let go, not destroyed: bind groups of the frame in flight still name them.
         this._draws = null;
         this._found = null;
+        this._late = null;
         this._releaseRegions();
     }
 
@@ -445,8 +478,12 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             region?.args.destroy();
             region?.settings.destroy();
         }
+        this._lateRegion?.args.destroy();
+        this._lateRegion?.settings.destroy();
+        this._lateRegion = null;
         this._regions.length = 0;
         this._culledFrame = -1;
+        this._lateFrame = -1;
     }
 
     /** Create what is missing and upload what changed. False when there is nothing to draw. */
@@ -471,7 +508,8 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             // in it a stretch of a fixed length for each material.
             const packed = ctx.device.features.has('indirect-first-instance') && !ClusterRenderer.noFirstInstance;
             const regions = packed ? this._regionCount : 1;
-            this._draws = new StorageGPUBuffer(this._maxDrawn * 4 * regions);
+            // The last region is for what the second look of the view camera finds.
+            this._draws = new StorageGPUBuffer(this._maxDrawn * 4 * (regions + (packed ? 1 : 0)));
             this._draws.visibility = GPUShaderStage.VERTEX;
             (this._draws as any)._boundCtx ||= ctx;
             (this._draws as any)._regions = regions;
@@ -479,6 +517,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         }
         this._slots = (this._draws as any)._packed ? 0 : Math.max(1, Math.floor(this._maxDrawn / mesh.materialCount));
         this._found ??= ctx.device.createBuffer({ label: 'Clusters found', size: this._maxDrawn * 16, usage: GPUBufferUsage.STORAGE });
+        if ((this._draws as any)._packed) this._late ??= ctx.device.createBuffer({ label: 'Clusters hidden', size: (2 + this._maxDrawn * 2) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
         return true;
     }
 
@@ -496,27 +535,17 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         if (region >= (this._draws as any)._regions) return;
         const device = ctx.device, mesh = this._mesh!, buffers = this._meshBuffers!;
 
-        const pipelines = ctx.cache(ClusterCull_cs, () => {
-            const module = device.createShaderModule({ label: 'ClusterCull', code: ClusterCull_cs });
-            const layout = device.createBindGroupLayout({
-                label: 'ClusterCull',
-                entries: [
-                    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
-                    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-                    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-                    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-                    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-                    { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-                ],
-            });
-            const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
-            return {
-                layout,
-                cull: device.createComputePipeline({ label: 'ClusterCull', layout: pipelineLayout, compute: { module, entryPoint: 'CsMain' } }),
-                finish: device.createComputePipeline({ label: 'ClusterCull finish', layout: pipelineLayout, compute: { module, entryPoint: 'CsFinish' } }),
-                sort: device.createComputePipeline({ label: 'ClusterCull sort', layout: pipelineLayout, compute: { module, entryPoint: 'CsSort' } }),
-            };
-        });
+        // Against the depth pyramid: the view camera alone, where the depth in it is the
+        // depth of the rasterizer and a draw can start at an instance of its own.
+        const pyramid = this.occlusionCulling && !sidePlanesOnly && camera === view.camera && this._late && !view.engine3D.setting.render.useLogDepth
+            ? RTResourceMap.getTexture(ctx, HIZ_PYRAMID) : null;
+        const hiz = pyramid?.getGPUTexture() ?? null;
+        const pipelines = ClusterRenderer._pipelines(ctx, !!hiz);
+        if (hiz && hiz !== this._hizTexture) {
+            this._hizTexture = hiz;
+            for (const each of this._regions) if (each) each.occlusionGroup = null;
+            if (this._lateRegion) this._lateRegion.occlusionGroup = null;
+        }
 
         const materialCount = mesh.materialCount;
         const argWords = ARGS_HEAD + 6 * materialCount;
@@ -524,20 +553,12 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             args: device.createBuffer({ label: 'Cluster draw arguments', size: argWords * 4, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
             settings: device.createBuffer({ label: 'ClusterCull settings', size: SETTINGS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
             bindGroup: null,
+            occlusionGroup: null,
         };
-        slot.bindGroup ??= device.createBindGroup({
-            layout: pipelines.layout,
-            entries: [
-                { binding: 0, resource: { buffer: slot.settings } },
-                { binding: 1, resource: { buffer: this._instances!.buffer } },
-                { binding: 2, resource: { buffer: buffers.clusters } },
-                { binding: 3, resource: { buffer: this._draws!.buffer } },
-                { binding: 4, resource: { buffer: slot.args } },
-                { binding: 5, resource: { buffer: this._found! } },
-            ],
-        });
+        const bindGroup = this._bindGroupOf(ctx, slot, hiz);
 
         const data = ClusterRenderer._settings, f32 = new Float32Array(data), u32 = new Uint32Array(data);
+        f32.fill(0, 64);
         const m = camera.pvMatrix.rawData;
         // Rows of the matrix, added to or taken from its last: the sides, then the two ends.
         const planeCount = sidePlanesOnly ? 4 : 6;
@@ -571,6 +592,21 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const offset = region * this._maxDrawn;
         u32[56] = this._instanceCount; u32[57] = mesh.loadedClusters; u32[58] = this._maxDrawn; u32[59] = offset;
         u32[60] = planeCount; u32[61] = world.index; u32[62] = materialCount; u32[63] = this._slots;
+        if (hiz) {
+            // The pyramid is what the camera saw a frame ago, if it drew then.
+            const seen = ClusterRenderer._seen(camera);
+            if (seen.previousFrame === Time.frame - 1) {
+                f32.set(seen.previous, 64);
+                u32[83] = 1;
+                this._lateFrame = Time.frame;
+                this._lateCamera = camera;
+                device.queue.writeBuffer(this._late!, 0, ClusterRenderer._zero);
+            }
+            f32[80] = pyramid!.width; f32[81] = pyramid!.height;
+            u32[82] = (pyramid!.textureDescriptor as GPUTextureDescriptor | undefined)?.mipLevelCount ?? 1;
+            u32[84] = this._maxDrawn;
+            new Uint8Array(this._lateSettings).set(new Uint8Array(data));
+        }
         device.queue.writeBuffer(slot.settings, 0, data);
         const args = new Uint32Array(argWords);
         for (let i = 0; i < materialCount; i++) args[ARGS_HEAD + i * 4] = mesh.maxTriangles * 3;
@@ -579,7 +615,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const gpu = ctx.gpuContext;
         const command = gpu.beginCommandEncoder();
         const pass = command.beginComputePass({ label: 'ClusterCull' });
-        pass.setBindGroup(0, slot.bindGroup);
+        pass.setBindGroup(0, bindGroup);
         pass.setPipeline(pipelines.cull);
         pass.dispatchWorkgroups(Math.ceil(this._instanceCount / 64));
         pass.setPipeline(pipelines.finish);
@@ -591,7 +627,112 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         this._culledCameras.set(camera, region);
     }
 
+    /** @internal See {@link CameraCullHooks}: what the first look left out is tested against the depth of this frame. */
+    public cullLate(view: View3D, camera: Camera3D): boolean {
+        const ctx = view.engine3D?.context3D;
+        if (!ctx || this._lateFrame !== Time.frame || this._lateCamera !== camera || this._culledFrame !== Time.frame) return false;
+        const first = this._regions[this._culledCameras.get(camera) ?? -1];
+        const pyramid = RTResourceMap.getTexture(ctx, HIZ_PYRAMID);
+        const hiz = pyramid?.getGPUTexture();
+        if (!first || !hiz || hiz !== this._hizTexture || !this._late || !this._draws || !this._meshBuffers) return false;
+        const device = ctx.device, mesh = this._mesh!;
+        const pipelines = ClusterRenderer._pipelines(ctx, true);
+        const argWords = ARGS_HEAD + 6 * mesh.materialCount;
+        const slot = this._lateRegion ??= {
+            args: device.createBuffer({ label: 'Cluster draw arguments, second look', size: argWords * 4, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
+            settings: device.createBuffer({ label: 'ClusterCull settings, second look', size: SETTINGS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+            bindGroup: null,
+            occlusionGroup: null,
+        };
+        // As the first look, but against what the camera sees now, into the last region.
+        const data = this._lateSettings, f32 = new Float32Array(data), u32 = new Uint32Array(data);
+        f32.set(camera.pvMatrix.rawData.subarray(0, 16), 64);
+        u32[59] = (this._draws as any)._regions * this._maxDrawn;
+        u32[83] = 2;
+        device.queue.writeBuffer(slot.settings, 0, data);
+        const args = new Uint32Array(argWords);
+        for (let i = 0; i < mesh.materialCount; i++) args[ARGS_HEAD + i * 4] = mesh.maxTriangles * 3;
+        device.queue.writeBuffer(slot.args, 0, args.buffer as ArrayBuffer);
+
+        const gpu = ctx.gpuContext;
+        const command = gpu.beginCommandEncoder();
+        const pass = command.beginComputePass({ label: 'ClusterCull, second look' });
+        pass.setBindGroup(0, this._bindGroupOf(ctx, slot, hiz));
+        pass.setPipeline(pipelines.late!);
+        pass.dispatchWorkgroups(Math.ceil(this._maxDrawn / 64));
+        pass.setPipeline(pipelines.finish);
+        pass.dispatchWorkgroups(1);
+        pass.setPipeline(pipelines.sort);
+        pass.dispatchWorkgroups(Math.ceil(this._maxDrawn / 64));
+        pass.end();
+        gpu.endCommandEncoder(command);
+        return true;
+    }
+
+    /** @internal See {@link CameraCullHooks}. */
+    public drawLate(view: View3D, camera: Camera3D, passState: RendererPassState, clusterLightingBuffer: ClusterLightingBuffer | undefined, encoder: GPURenderPassEncoder): void {
+        if (this._lateRegion) this._draw(view, PassType.COLOR, camera, encoder, this._lateRegion.args);
+    }
+
+    private _bindGroupOf(ctx: Context3D, slot: CullRegion, hiz: GPUTexture | null): GPUBindGroup {
+        const entries: GPUBindGroupEntry[] = [
+            { binding: 0, resource: { buffer: slot.settings } },
+            { binding: 1, resource: { buffer: this._instances!.buffer } },
+            { binding: 2, resource: { buffer: this._meshBuffers!.clusters } },
+            { binding: 3, resource: { buffer: this._draws!.buffer } },
+            { binding: 4, resource: { buffer: slot.args } },
+            { binding: 5, resource: { buffer: this._found! } },
+        ];
+        if (!hiz) return slot.bindGroup ??= ctx.device.createBindGroup({ layout: ClusterRenderer._pipelines(ctx, false).layout, entries });
+        return slot.occlusionGroup ??= ctx.device.createBindGroup({
+            layout: ClusterRenderer._pipelines(ctx, true).layout,
+            entries: [...entries, { binding: 6, resource: hiz.createView() }, { binding: 7, resource: { buffer: this._late! } }],
+        });
+    }
+
+    private static _pipelines(ctx: Context3D, occlusion: boolean) {
+        return ctx.cache(occlusion ? CULL_OCCLUSION : CULL_PLAIN, () => {
+            const device = ctx.device;
+            const module = device.createShaderModule({ label: 'ClusterCull', code: ClusterCull_cs(occlusion) });
+            const entries: GPUBindGroupLayoutEntry[] = [
+                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+                { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+                { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+                { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            ];
+            if (occlusion) {
+                entries.push(
+                    { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } },
+                    { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+                );
+            }
+            const layout = device.createBindGroupLayout({ label: 'ClusterCull', entries });
+            const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
+            const pipeline = (entryPoint: string) => device.createComputePipeline({ label: 'ClusterCull ' + entryPoint, layout: pipelineLayout, compute: { module, entryPoint } });
+            return { layout, cull: pipeline('CsMain'), finish: pipeline('CsFinish'), sort: pipeline('CsSort'), late: occlusion ? pipeline('CsLate') : null };
+        });
+    }
+
+    /** The view-projection a camera drew with in this frame and in the one it drew before. */
+    private static _seen(camera: Camera3D): { frame: number, current: Float32Array, previousFrame: number, previous: Float32Array } {
+        let seen = ClusterRenderer._seenBy.get(camera);
+        if (!seen) ClusterRenderer._seenBy.set(camera, seen = { frame: -1, current: new Float32Array(16), previousFrame: -1, previous: new Float32Array(16) });
+        if (seen.frame !== Time.frame) {
+            seen.previous.set(seen.current);
+            seen.previousFrame = seen.frame;
+            seen.current.set(camera.pvMatrix.rawData.subarray(0, 16));
+            seen.frame = Time.frame;
+        }
+        return seen;
+    }
+
+    private static _seenBy: WeakMap<Camera3D, { frame: number, current: Float32Array, previousFrame: number, previous: Float32Array }> = new WeakMap();
+    private static readonly _zero: ArrayBuffer = new ArrayBuffer(8);
     private static readonly _settings: ArrayBuffer = new ArrayBuffer(SETTINGS_BYTES);
+    /** The settings of the first look of the view camera, for its second. */
+    private readonly _lateSettings: ArrayBuffer = new ArrayBuffer(SETTINGS_BYTES);
 
     /** The draw arguments for `camera` this frame; the view camera's for a camera that had no region. */
     private _argsFor(camera: Camera3D | null | undefined): GPUBuffer | null {
@@ -610,15 +751,21 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const args = region === undefined ? null : this._regions[region]?.args;
         if (!ctx || !args) return null;
         const device = ctx.device;
-        const read = device.createBuffer({ size: ARGS_HEAD * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        // The second look, when the camera had one in that frame.
+        const late = this._lateFrame === this._culledFrame && this._culledCameras.get(this._lateCamera!) === region ? this._lateRegion?.args : null;
+        const read = device.createBuffer({ size: ARGS_HEAD * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         const command = device.createCommandEncoder();
         command.copyBufferToBuffer(args, 0, read, 0, ARGS_HEAD * 4);
+        if (late) command.copyBufferToBuffer(late, 0, read, ARGS_HEAD * 4, ARGS_HEAD * 4);
         device.queue.submit([command.finish()]);
         await read.mapAsync(GPUMapMode.READ);
         const words = new Uint32Array(read.getMappedRange().slice(0));
         read.unmap();
         read.destroy();
-        return { clusters: words[2], wanted: words[0], triangles: words[1] };
+        return {
+            clusters: words[2] + words[10], wanted: words[0] + words[8], triangles: words[1] + words[9],
+            late: words[10], occludedInstances: words[12], occludedClusters: words[13],
+        };
     }
 
     public nodeUpdate(view: View3D, passType: PassType, renderPassState: RendererPassState, clusterLightingBuffer?: ClusterLightingBuffer): void {
@@ -661,9 +808,8 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     private static _materialOwners: WeakMap<object, ClusterRenderer> = new WeakMap();
     private static _warnedShared: boolean = false;
 
-    private _draw(view: View3D, passType: PassType, camera: Camera3D | null | undefined, encoder: GPURenderPassEncoder): void {
+    private _draw(view: View3D, passType: PassType, camera: Camera3D | null | undefined, encoder: GPURenderPassEncoder, args: GPUBuffer | null = this._argsFor(camera)): void {
         if (!this.enable || !this._geometry || PULL_GROUP[passType] === undefined) return;
-        const args = this._argsFor(camera);
         if (!args) return;
         const gpu = view.engine3D.context3D.gpuContext;
         const materials = this.materials, count = Math.min(materials.length, this._mesh?.materialCount ?? 0);
@@ -705,7 +851,8 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         this._draws?.destroy();
         this._found?.destroy();
         this._instances = this._draws = null;
-        this._found = null;
+        this._late?.destroy();
+        this._found = this._late = null;
         this._mesh = null;
         super.destroy(force);
     }

@@ -1,6 +1,7 @@
 import { View3D } from '../../../core/View3D';
 import { ClusterLightingPass } from '../graph/passes/ClusterLightingPass';
 import { ColorPass } from '../graph/passes/ColorPass';
+import { CullHooksLatePass } from '../graph/passes/CullHooksLatePass';
 import { GBufferResourcePass } from '../graph/passes/GBufferResourcePass';
 import { GUIPass } from '../graph/passes/GUIPass';
 import { HiZPass } from '../graph/passes/HiZPass';
@@ -183,6 +184,10 @@ export class ForwardRendererJob extends RendererJob {
         // meshes that turn out to be in view in this one (see GPUCullLatePass).
         if (useGPUCull && setting.render.gpuCullOcclusion && !setting.render.useLogDepth) {
             this.graph.add(cull.GPUCullLatePass);
+        }
+        // The same for the nodes that cull for themselves (see CameraCullHooks).
+        if (!setting.render.useLogDepth) {
+            this.graph.add(CullHooksLatePass);
         }
 
         // Transmission split: opaque-with-transmission deferred to
