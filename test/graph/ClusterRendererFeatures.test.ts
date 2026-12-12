@@ -1,6 +1,7 @@
 import { test, expect, end } from '../util'
 import { BitmapTexture2D, CameraUtil, Color, DirectLight, Engine3D, LitMaterial, Matrix4, MeshRenderer, Object3D, Scene3D, SphereGeometry, UnLitMaterial, Vector3, View3D } from '@orillusion/core';
 import { ClusterBuilder, ClusterMesh, ClusterRenderer, CLUSTER_STRIDE, buildClusterMeshInWorker, clusterModelFromObject } from '@orillusion/cluster';
+import { TriangleGrid } from '../../packages/cluster/ClusterDistance';
 import { meshoptSimplifier } from '../../packages/cluster/meshopt';
 import { Baseline, captureGrid, createVisualEngine, settle } from '../visual/VisualHarness';
 
@@ -112,6 +113,49 @@ await test('with the simplifier of meshoptimizer too, down to as few triangles',
     if (!asked) throw new Error('the simplifier was not asked');
     expect(flat.levels <= 2).tobe(true);
     expect(flat.storedTriangles).tobe(flat.triangleCount);
+})
+
+await test('the error of a level is no less than how far its surface is from the original, also where a thin part folds up', async () => {
+    // A torus, and beside it a bar two long and a fiftieth thick: its sides lie in four
+    // planes, and folding it up along them costs a simplifier next to nothing.
+    const model = torus(96, 48);
+    const positions = Array.from(model.positions), indices = Array.from(model.indices), first = positions.length / 3, rings = 64;
+    for (let i = 0; i <= rings; i++) for (let k = 0; k < 4; k++) positions.push(3 + i / rings * 2, k === 1 || k === 2 ? 0.01 : -0.01, k >= 2 ? 0.01 : -0.01);
+    for (let i = 0; i < rings; i++) for (let k = 0; k < 4; k++) {
+        const a = first + i * 4 + k, b = first + i * 4 + (k + 1) % 4;
+        indices.push(a, a + 4, b, b, a + 4, b + 4);
+    }
+    indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    const end = first + rings * 4;
+    indices.push(end, end + 2, end + 1, end, end + 3, end + 2);
+    const input = { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
+    for (const simplifier of [undefined, await meshoptSimplifier()]) {
+        const mesh = ClusterBuilder.build(input, { simplifier });
+        const f = mesh.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
+        const errors = new Set<number>();
+        for (let c = 0; c < mesh.clusterCount; c++) if (f[c * CLUSTER_STRIDE + 13] < 1e29) errors.add(f[c * CLUSTER_STRIDE + 13]);
+        const sorted = [...errors].sort((a, b) => a - b);
+        let folded = 0;
+        for (const error of [sorted[sorted.length >> 2], sorted[sorted.length >> 1], sorted[sorted.length - 1]]) {
+            // what is drawn where `error` is allowed everywhere
+            const cut: number[] = [];
+            for (let c = 0; c < mesh.clusterCount; c++) {
+                const o = c * CLUSTER_STRIDE;
+                if (f[o + 12] <= error && error < f[o + 13]) for (let i = 0; i < (u[o + 15] & 0xffff) * 3; i++) cut.push(mesh.indices[u[o + 14] + i]);
+            }
+            const grid = new TriangleGrid(mesh.vertices, 8, cut, [-2, -1, -2], [6, 1, 2]);
+            let far = 0, bar = 0;
+            for (let v = 0; v < input.positions.length; v += 3) {
+                const d = Math.sqrt(grid.nearest(input.positions[v], input.positions[v + 1], input.positions[v + 2]));
+                if (input.positions[v] < 2.5) far = Math.max(far, d); else bar = Math.max(bar, d);
+            }
+            if (far > error * 1.05) throw new Error(`a level that owns up to ${error} is ${far} from the torus`);
+            // of the bar what is gone counts for no more than the bar is long
+            if (Math.min(bar, 2) > error * 1.05) throw new Error(`a level that owns up to ${error} is ${bar} from the bar`);
+            if (bar > 0.2) folded++;
+        }
+        if (!folded) throw new Error('the bar never folded up: the test tests nothing');
+    }
 })
 
 let file: ArrayBuffer;

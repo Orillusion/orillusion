@@ -1,3 +1,4 @@
+import { TriangleGrid } from './ClusterDistance';
 import { ClusterMesh, CLUSTER_STRIDE, CLUSTER_VERTEX_STRIDE } from './ClusterMesh';
 
 /** An indexed triangle mesh. */
@@ -76,7 +77,16 @@ interface Cluster {
     selfError: number;
     parent: Float64Array | null;
     parentError: number;
+    /**
+     * Places of the original that the levels below this cluster dropped and that ended
+     * farthest from it: for each its vertex, the square of the size of the part it went
+     * with, and the square of how far it was from the surface when last measured.
+     */
+    lost: Float64Array | null;
 }
+
+/** Dropped places a cluster keeps to be measured against again, at most. */
+const LOST_KEPT = 16;
 
 /**
  * Cuts a mesh into clusters and builds the coarser levels above them.
@@ -119,7 +129,7 @@ export class ClusterBuilder {
         const all: Cluster[] = [];
         const leaf = (part: { tris: Uint32Array, material: number }): Cluster => {
             const cull = this._sphereOfTriangles(part.tris, P);
-            return { tris: part.tris, material: part.material, cull, self: cull, selfError: 0, parent: null, parentError: CLUSTER_ERROR_NEVER };
+            return { tris: part.tris, material: part.material, cull, self: cull, selfError: 0, parent: null, parentError: CLUSTER_ERROR_NEVER, lost: null };
         };
         let current: Cluster[] = this._clusterizeByMaterial(indices, materials, posOf, vertexCount, maxTris).map(leaf);
         all.push(...current);
@@ -127,10 +137,23 @@ export class ClusterBuilder {
         const posGroup = new Int32Array(vertexCount);
         const simplifier = options.simplifier;
         const locked = simplifier ? new Uint8Array(vertexCount) : null;
+        const seen = new Int32Array(vertexCount * 2);
+        const boxMin = [Infinity, Infinity, Infinity], boxMax = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < indices.length; i++) {
+            for (let k = 0; k < 3; k++) {
+                const value = P[indices[i] * 3 + k];
+                if (value < boxMin[k]) boxMin[k] = value;
+                if (value > boxMax[k]) boxMax[k] = value;
+            }
+        }
+        let stamp = 0;
+        const original = new TriangleGrid(P, 3, indices, boxMin, boxMax, 4);
         let level = 1;
         for (; level < maxLevels && current.length > 1; level++) {
             options.onProgress?.(level, current.length);
             const groups = this._group(current, posOf, vertexCount, groupSize, (level & 1) === 0);
+            let triangles = 0;
+            for (const c of current) triangles += c.tris.length / 3;
             // A place used by two groups is on the outline of both, and stays.
             posGroup.fill(-1);
             for (let g = 0; g < groups.length; g++) {
@@ -144,6 +167,24 @@ export class ClusterBuilder {
                 }
             }
             if (locked) for (let v = 0; v < vertexCount; v++) locked[v] = posGroup[posOf[v]] === -2 ? 1 : 0;
+            // The surface as this round finds it, to measure against what a group left of
+            // it: where a part of a group goes, the surface of another may lie under it.
+            // Made when a group first asks: most never do.
+            let whole: TriangleGrid | null = null;
+            const owner = new Int32Array(triangles);
+            const surface = (): TriangleGrid => {
+                if (whole) return whole;
+                const tris = new Uint32Array(triangles * 3);
+                let count = 0;
+                for (let g = 0; g < groups.length; g++) {
+                    for (const c of groups[g]) {
+                        tris.set(current[c].tris, count);
+                        owner.fill(g, count / 3, (count + current[c].tris.length) / 3);
+                        count += current[c].tris.length;
+                    }
+                }
+                return whole = new TriangleGrid(P, 3, tris, boxMin, boxMax, 2);
+            };
             const next: Cluster[] = [];
             let simplified = 0;
             for (let g = 0; g < groups.length; g++) {
@@ -160,8 +201,7 @@ export class ClusterBuilder {
                     mergedMaterials?.fill(m.material, count / 3, (count + m.tris.length) / 3);
                     count += m.tris.length;
                 }
-                const triangles = count / 3;
-                const target = Math.max(1, Math.ceil(triangles / 2));
+                const target = Math.max(1, Math.ceil(count / 6));
                 const result = simplifier ? simplifier({ indices: merged, materials: mergedMaterials, vertices, locked, target })
                     : this._simplify(merged, mergedMaterials, posOf, P, vertices, posGroup, target);
                 // Nothing to gain: the clusters wait for other neighbours in the next round.
@@ -170,6 +210,7 @@ export class ClusterBuilder {
                     continue;
                 }
                 simplified++;
+                const parts = this._clusterizeByMaterial(result.indices, result.materials ?? members[0].material, posOf, vertexCount, maxTris);
                 const spheres: Float64Array[] = [];
                 let error = 0;
                 for (const m of members) {
@@ -179,15 +220,19 @@ export class ClusterBuilder {
                 // What the coarser clusters are away from the original: what their sources
                 // were, and what this round added. The two are at different scales and
                 // rarely point the same way, so they add like the sides of a right angle.
+                // That is what the simplifier says; where the surface is found to be
+                // farther from the original than that, it is as far as found.
                 error = Math.hypot(error, result.error);
+                const measured = this._deviation(merged, parts, members, error, posOf, P, seen, ++stamp, original, surface, owner, g);
+                error = Math.max(error, measured.error);
                 const sphere = this._sphereOfSpheres(spheres);
                 for (const m of members) { m.parent = sphere; m.parentError = error; }
-                for (const part of this._clusterizeByMaterial(result.indices, result.materials ?? members[0].material, posOf, vertexCount, maxTris)) {
+                parts.forEach((part, i) => {
                     const tris = part.tris;
-                    const cluster: Cluster = { tris, material: part.material, cull: this._sphereOfTriangles(tris, P), self: sphere, selfError: error, parent: null, parentError: CLUSTER_ERROR_NEVER };
+                    const cluster: Cluster = { tris, material: part.material, cull: this._sphereOfTriangles(tris, P), self: sphere, selfError: error, parent: null, parentError: CLUSTER_ERROR_NEVER, lost: measured.lost[i] };
                     next.push(cluster);
                     all.push(cluster);
-                }
+                });
             }
             current = next;
             if (simplified === 0) break;
@@ -215,14 +260,7 @@ export class ClusterBuilder {
             indexCount += c.tris.length;
         }
 
-        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-        for (let i = 0; i < indices.length; i++) {
-            const v = indices[i] * 3;
-            for (let k = 0; k < 3; k++) {
-                if (P[v + k] < min[k]) min[k] = P[v + k];
-                if (P[v + k] > max[k]) max[k] = P[v + k];
-            }
-        }
+        const min = boxMin, max = boxMax;
         if (indices.length === 0) min.fill(0), max.fill(0);
         mesh.min.set(min); mesh.max.set(max);
         mesh.sphere.set(this._sphereOfTriangles(indices, P));
@@ -238,6 +276,117 @@ export class ClusterBuilder {
         mesh.orderVertices();
         mesh.setComplete();
         return mesh;
+    }
+
+    /**
+     * How far the clusters made of a group are from the original, as measured: from the
+     * middle of each of their triangles to the original surface, and to their surface
+     * from the places the group dropped and from those the levels below it dropped
+     * (`lost` of its members). A simplifier adds up what its moves cost by a rule of its
+     * own, and may be far off where a thin part folds up. A part that is gone as a whole
+     * counts for its size, however far it was from the rest.
+     * @param before the triangles of the group
+     * @param known a distance the simplifier owns up to: only what is farther is looked for
+     * @param seen two numbers per vertex of the mesh, to tell `turn` from the turns before
+     * @param original the triangles of the mesh as it was given
+     * @param surface gives the triangles of every group of the round, with the group of each in `owner`
+     * @returns the distance, and for each of `parts` the dropped places it keeps
+     */
+    private static _deviation(before: Uint32Array, parts: { tris: Uint32Array }[], members: Cluster[], known: number, posOf: Uint32Array, P: Float32Array,
+        seen: Int32Array, turn: number, original: TriangleGrid, surface: () => TriangleGrid, owner: Int32Array, group: number): { error: number, lost: (Float64Array | null)[] } {
+        let count = 0;
+        for (const part of parts) count += part.tris.length;
+        const after = new Uint32Array(count), partOf = new Int32Array(count / 3);
+        count = 0;
+        parts.forEach((part, i) => {
+            after.set(part.tris, count);
+            partOf.fill(i, count / 3, (count + part.tris.length) / 3);
+            count += part.tris.length;
+        });
+        let worst = known * known;
+        for (let i = 0; i < after.length; i += 3) {
+            const a = after[i] * 3, b = after[i + 1] * 3, c = after[i + 2] * 3;
+            seen[posOf[after[i]] * 2] = seen[posOf[after[i + 1]] * 2] = seen[posOf[after[i + 2]] * 2] = turn;
+            // One triangle in three: its neighbours are as far, nearly.
+            if (i % 9) continue;
+            const d = original.nearest((P[a] + P[b] + P[c]) / 3, (P[a + 1] + P[b + 1] + P[c + 1]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3, Infinity, worst);
+            if (d > worst) worst = d;
+        }
+        // The parts of the surface before: places joined by triangles. `seen[p * 2 + 1]`
+        // leads from a place towards the one that stands for its part.
+        const root = (p: number): number => {
+            while (seen[p * 2 + 1] !== p) p = seen[p * 2 + 1] = seen[seen[p * 2 + 1] * 2 + 1];
+            return p;
+        };
+        for (let i = 0; i < before.length; i++) seen[posOf[before[i]] * 2 + 1] = posOf[before[i]];
+        for (let i = 0; i < before.length; i += 3) {
+            const a = root(posOf[before[i]]);
+            for (let k = 1; k < 3; k++) {
+                const b = root(posOf[before[i + k]]);
+                if (b !== a) seen[b * 2 + 1] = a;
+            }
+        }
+        // The places to measure from: vertex, square of the size of its part, three numbers each.
+        const from: number[] = [];
+        for (const m of members) if (m.lost) for (let i = 0; i < m.lost.length; i += 3) from.push(m.lost[i], m.lost[i + 1], 0);
+        const carried = from.length;
+        for (let i = 0; i < before.length; i++) {
+            const p = posOf[before[i]];
+            if (seen[p * 2] === turn) continue;
+            // Once for each place that went.
+            seen[p * 2] = turn;
+            from.push(p, -1, 0);
+        }
+        const lost: (Float64Array | null)[] = parts.map(() => null);
+        if (!from.length) return { error: Math.sqrt(worst), lost };
+        if (from.length > carried) {
+            const boxes = new Map<number, Float64Array>();
+            for (let i = 0; i < before.length; i++) {
+                const p = posOf[before[i]], part = root(p);
+                let box = boxes.get(part);
+                if (!box) boxes.set(part, box = Float64Array.of(Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity));
+                for (let k = 0; k < 3; k++) {
+                    if (P[p * 3 + k] < box[k]) box[k] = P[p * 3 + k];
+                    if (P[p * 3 + k] > box[k + 3]) box[k + 3] = P[p * 3 + k];
+                }
+            }
+            for (let i = carried; i < from.length; i += 3) {
+                const box = boxes.get(root(from[i]))!;
+                from[i + 1] = (box[3] - box[0]) ** 2 + (box[4] - box[1]) ** 2 + (box[5] - box[2]) ** 2;
+            }
+        }
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        const grow = (v: number) => {
+            for (let k = 0; k < 3; k++) {
+                if (P[v + k] < min[k]) min[k] = P[v + k];
+                if (P[v + k] > max[k]) max[k] = P[v + k];
+            }
+        };
+        for (let i = 0; i < after.length; i++) grow(after[i] * 3);
+        for (let i = 0; i < from.length; i += 3) grow(from[i] * 3);
+        const to = new TriangleGrid(P, 3, after, min, max);
+        const kept: number[][] = parts.map(() => []);
+        for (let i = 0; i < from.length; i += 3) {
+            const p = from[i], size = from[i + 1];
+            const x = P[p * 3], y = P[p * 3 + 1], z = P[p * 3 + 2];
+            let d = Math.min(size, to.nearest(x, y, z, size, worst));
+            const part = to.hit < 0 ? 0 : partOf[to.hit];
+            // Or to what the other groups have near it.
+            if (d > worst) d = Math.min(d, surface().nearest(x, y, z, d, worst, owner, group));
+            if (d > worst) worst = d;
+            from[i + 2] = d;
+            kept[part].push(i);
+        }
+        kept.forEach((list, i) => {
+            if (!list.length) return;
+            if (list.length > LOST_KEPT) {
+                list.sort((a, b) => from[b + 2] - from[a + 2]);
+                list.length = LOST_KEPT;
+            }
+            const out = lost[i] = new Float64Array(list.length * 3);
+            list.forEach((at, k) => { out[k * 3] = from[at]; out[k * 3 + 1] = from[at + 1]; out[k * 3 + 2] = from[at + 2]; });
+        });
+        return { error: Math.sqrt(worst), lost };
     }
 
     /** The triangles whose corners exist, are finite and are three different places. */
