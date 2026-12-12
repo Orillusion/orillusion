@@ -4,6 +4,7 @@
 //   BENCH_FILTER=GPUCull npm run bench
 //   BENCH_OUT=<file.json> npm run bench
 //   BENCH_SHOTS=<directory> npm run bench     a picture of each case, after it was timed
+//   BENCH_CASE='name|./benchmark/Sample_X.ts|query' npm run bench     one more case
 //
 // Each case is a sample (with its query string) in a 1280 x 720 window. After BENCH_WARMUP
 // seconds (6) the page's animation frames are timed for BENCH_SECONDS (6); the frame rate
@@ -39,9 +40,13 @@ const CASES = [
     ['cluster LOD behind walls, 10 000 instances of a million triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=10000&nu=1024&walls=1'],
     ['cluster LOD behind walls without occlusion culling, 10 000 instances of a million triangles', './benchmark/Sample_ClusterLOD.ts', 'instances=10000&nu=1024&walls=1&occlusion=0'],
     ['no LOD, 2 500 instances of 130 000 triangles', './benchmark/Sample_ClusterLOD.ts', 'mode=instanced&instances=2500&nu=362'],
+    ['cluster LOD, a landscape of two million triangles fetched as the camera flies over it', './benchmark/Sample_ClusterTerrain.ts', 'nu=1024'],
+    ['cluster LOD, the same landscape with all of its file read', './benchmark/Sample_ClusterTerrain.ts', 'nu=1024&mode=whole'],
     ['draw calls', './benchmark/Sample_drawCall.ts', ''],
     ['instanced draw calls', './benchmark/Sample_InstancedrawCall.ts', ''],
     ['instanced draw calls 2', './benchmark/Sample_InstancedrawCall2.ts', ''],
+    // BENCH_CASE='a name|./benchmark/Sample.ts|a=1&b=2': one more case, for a look at something else
+    ...(process.env.BENCH_CASE ? [process.env.BENCH_CASE.split('|')] : []),
 ].filter(c => (c[0] + c[1] + c[2]).toLowerCase().includes(FILTER))
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))

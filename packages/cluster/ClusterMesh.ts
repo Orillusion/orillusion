@@ -223,6 +223,8 @@ export class ClusterMesh {
     public loadError: Error | null = null;
     /** Bytes of the file that were fetched or read so far. */
     public loadedBytes: number = 0;
+    /** Called with each page as it arrives. */
+    public readonly pageListeners: Set<(page: number) => void> = new Set();
 
     private _table: PageTable | null = null;
     private _quantization: ClusterQuantization | null = null;
@@ -926,6 +928,7 @@ export class ClusterMesh {
             this._rounded = null;
             this._source?.done();
         }
+        for (const listener of this.pageListeners) listener(page);
     }
 
     /** The vertices as whole numbers, as the file has them, while it is read: a page is guessed from those before it. */

@@ -194,7 +194,10 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     public set clusterMesh(mesh: ClusterMesh | null) {
         if (mesh === this._mesh) return;
         this._releaseMesh();
+        this._mesh?.pageListeners.delete(this._onPage);
         this._mesh = mesh;
+        if (mesh?.onDemand) mesh.pageListeners.add(this._onPage);
+        this._lod = null;
         this._releaseRegions();
         this._leaves = null;
         if (mesh && !this._instanceCount) this.setInstances(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
@@ -581,7 +584,8 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             (this._draws as any)._packed = packed;
         }
         this._slots = (this._draws as any)._packed ? 0 : Math.max(1, Math.floor(this._maxDrawn / mesh.materialCount));
-        this._found ??= ctx.device.createBuffer({ label: 'Clusters found', size: this._maxDrawn * 16, usage: GPUBufferUsage.STORAGE });
+        // And behind what is found, as many stretches of the table handed out to be looked at.
+        this._found ??= ctx.device.createBuffer({ label: 'Clusters found', size: this._maxDrawn * 32, usage: GPUBufferUsage.STORAGE });
         if ((this._draws as any)._packed) this._late ??= ctx.device.createBuffer({ label: 'Clusters hidden', size: (2 + this._maxDrawn * 2) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
         return true;
     }
@@ -662,6 +666,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const offset = region * this._maxDrawn;
         u32[56] = this._instanceCount; u32[57] = buffers.rows; u32[58] = this._maxDrawn; u32[59] = offset;
         u32[60] = planeCount; u32[61] = world.index; u32[62] = materialCount; u32[63] = this._slots;
+        u32[85] = this._maxDrawn;
         if (hiz) {
             // The pyramid is what the camera saw a frame ago, if it drew then.
             const seen = ClusterRenderer._seen(camera);
@@ -688,6 +693,8 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         pass.setBindGroup(0, bindGroup);
         pass.setPipeline(pipelines.cull);
         pass.dispatchWorkgroups(Math.ceil(this._instanceCount / 64));
+        pass.setPipeline(pipelines.work);
+        pass.dispatchWorkgroups(Math.ceil(this._maxDrawn / 64));
         pass.setPipeline(pipelines.finish);
         pass.dispatchWorkgroups(1);
         pass.setPipeline(pipelines.sort);
@@ -695,10 +702,62 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         pass.end();
         gpu.endCommandEncoder(command);
         this._culledCameras.set(camera, region);
-        if (mesh.onDemand && !mesh.complete && camera === view.camera && !buffers.asking) this._askForPages(device, mesh, buffers);
+        if (mesh.onDemand && !mesh.complete && camera === view.camera) {
+            // As the view camera saw it, for the pages that arrive before it looks again.
+            (this._lod ??= new Float32Array(48)).set(f32.subarray(0, 48));
+            this._lodPlanes = planeCount;
+            if (!buffers.asking) this._askForPages(device, mesh, buffers);
+        }
     }
 
     private _tableGeneration: number = -1;
+    /** The start of the settings of the view camera's last look: planes, matrix of the object, where the error is measured from. */
+    private _lod: Float32Array | null = null;
+    private _lodPlanes: number = 0;
+
+    /**
+     * A page has arrived. The compute pass would find out in a frame or two which of its
+     * clusters are still too coarse, and the answer would take as long again to be read:
+     * for a few instances the same is worked out here, as the view camera last saw them,
+     * and the next finer pages are asked for at once. A piece gets from its coarsest
+     * level to the one it needs in a row of requests with nothing in between.
+     */
+    private _onPage = (page: number): void => {
+        const mesh = this._mesh, lod = this._lod;
+        if (!mesh || !lod || !mesh.sourcePage || this._instanceCount > 16 || !this.enable) return;
+        const info = mesh.pageInfo(page)!, clusters = mesh.clusters, source = mesh.sourcePage;
+        const threshold = lod[45], pixels = lod[44], flat = lod[46] > 0.5;
+        const wanted = new Set<number>();
+        const m = new Float32Array(16);
+        for (let i = 0; i < this._instanceCount; i++) {
+            const o = i * INSTANCE_FLOATS, data = this._instanceData;
+            if (data[o + 19] < 0) continue;
+            // The matrix of the object times that of the instance, and the most it stretches.
+            for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+                m[c * 4 + r] = lod[24 + r] * data[o + c * 4] + lod[28 + r] * data[o + c * 4 + 1] + lod[32 + r] * data[o + c * 4 + 2] + lod[36 + r] * data[o + c * 4 + 3];
+            }
+            const d01 = Math.abs(m[0] * m[4] + m[1] * m[5] + m[2] * m[6]), d02 = Math.abs(m[0] * m[8] + m[1] * m[9] + m[2] * m[10]), d12 = Math.abs(m[4] * m[8] + m[5] * m[9] + m[6] * m[10]);
+            const scale = Math.sqrt(Math.max(m[0] ** 2 + m[1] ** 2 + m[2] ** 2 + d01 + d02, m[4] ** 2 + m[5] ** 2 + m[6] ** 2 + d01 + d12, m[8] ** 2 + m[9] ** 2 + m[10] ** 2 + d02 + d12));
+            for (let c = info.clusterStart; c < info.clusterEnd; c++) {
+                if (source[c] < 0 || wanted.has(source[c]) || mesh.isPageLoaded(source[c])) continue;
+                const k = c * CLUSTER_STRIDE;
+                // Too coarse where it is seen from, as the compute pass tells it.
+                let x = m[0] * clusters[k + 4] + m[4] * clusters[k + 5] + m[8] * clusters[k + 6] + m[12];
+                let y = m[1] * clusters[k + 4] + m[5] * clusters[k + 5] + m[9] * clusters[k + 6] + m[13];
+                let z = m[2] * clusters[k + 4] + m[6] * clusters[k + 5] + m[10] * clusters[k + 6] + m[14];
+                const distance = flat ? 1 : Math.max(Math.hypot(x - lod[40], y - lod[41], z - lod[42]) - clusters[k + 7] * scale, lod[43]);
+                if (clusters[k + 12] * scale * pixels / distance <= threshold) continue;
+                // And in view.
+                x = m[0] * clusters[k] + m[4] * clusters[k + 1] + m[8] * clusters[k + 2] + m[12];
+                y = m[1] * clusters[k] + m[5] * clusters[k + 1] + m[9] * clusters[k + 2] + m[13];
+                z = m[2] * clusters[k] + m[6] * clusters[k + 1] + m[10] * clusters[k + 2] + m[14];
+                let inside = true;
+                for (let p = 0; p < this._lodPlanes && inside; p++) inside = lod[p * 4] * x + lod[p * 4 + 1] * y + lod[p * 4 + 2] * z + lod[p * 4 + 3] >= -clusters[k + 3] * scale;
+                if (inside) wanted.add(source[c]);
+            }
+        }
+        if (wanted.size) mesh.requestPages([...wanted]);
+    };
 
     /**
      * Of a mesh that is fetched on demand: have it fetch the pages the cameras marked
@@ -758,6 +817,8 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         pass.setBindGroup(0, this._bindGroupOf(ctx, slot, hiz));
         pass.setPipeline(pipelines.late!);
         pass.dispatchWorkgroups(Math.ceil(this._maxDrawn / 64));
+        pass.setPipeline(pipelines.work);
+        pass.dispatchWorkgroups(Math.ceil(this._maxDrawn / 64));
         pass.setPipeline(pipelines.finish);
         pass.dispatchWorkgroups(1);
         pass.setPipeline(pipelines.sort);
@@ -811,7 +872,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             const layout = device.createBindGroupLayout({ label: 'ClusterCull', entries });
             const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
             const pipeline = (entryPoint: string) => device.createComputePipeline({ label: 'ClusterCull ' + entryPoint, layout: pipelineLayout, compute: { module, entryPoint } });
-            return { layout, cull: pipeline('CsMain'), finish: pipeline('CsFinish'), sort: pipeline('CsSort'), late: occlusion ? pipeline('CsLate') : null };
+            return { layout, cull: pipeline('CsMain'), work: pipeline('CsWork'), finish: pipeline('CsFinish'), sort: pipeline('CsSort'), late: occlusion ? pipeline('CsLate') : null };
         });
     }
 
@@ -995,6 +1056,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         this._instances = this._draws = null;
         this._late?.destroy();
         this._found = this._late = null;
+        this._mesh?.pageListeners.delete(this._onPage);
         this._mesh = null;
         super.destroy(force);
     }

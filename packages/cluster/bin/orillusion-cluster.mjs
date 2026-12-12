@@ -2,12 +2,14 @@
 // Builds a cluster mesh from a binary glTF:
 //
 //   orillusion-cluster <model.glb> [out.oclm] [--one-material] [--own-simplifier] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]
+//                      [--page-triangles 8192]
 //
 // All triangle primitives of the file become one mesh, with the transforms of their
 // nodes applied. The mesh numbers the materials the primitives use, in the order of the
 // file, and keeps their names; the materials themselves are made by the application.
 // With --one-material the whole mesh is drawn with one. The coarser levels are made by
-// meshoptimizer's simplifier, or with --own-simplifier by the builder's own. Compressed
+// meshoptimizer's simplifier, or with --own-simplifier by the builder's own. The file is
+// cut into pages of about --page-triangles, which a reader can fetch one by one. Compressed
 // files (Draco, meshopt) and files with external buffers are not read.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { ClusterBuilder } from '../dist/builder.es.js';
@@ -19,12 +21,13 @@ for (let i = 2; i < process.argv.length; i++) {
     if (arg === '--one-material') flags.oneMaterial = true;
     else if (arg === '--own-simplifier') flags.ownSimplifier = true;
     else if (/^--(position|normal|uv)-bits$/.test(arg)) flags[arg.slice(2, -5) + 'Bits'] = Number(process.argv[++i]);
+    else if (arg === '--page-triangles') flags.pageTriangles = Number(process.argv[++i]);
     else if (arg.startsWith('--')) { console.error(`orillusion-cluster: unknown option ${arg}`); process.exit(1); }
     else paths.push(arg);
 }
 const [input, output = input?.replace(/\.glb$/i, '') + '.oclm'] = paths;
 if (!input) {
-    console.error('usage: orillusion-cluster <model.glb> [out.oclm] [--one-material] [--own-simplifier] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]');
+    console.error('usage: orillusion-cluster <model.glb> [out.oclm] [--one-material] [--own-simplifier] [--position-bits 16] [--normal-bits 10] [--uv-bits 14] [--page-triangles 8192]');
     process.exit(1);
 }
 

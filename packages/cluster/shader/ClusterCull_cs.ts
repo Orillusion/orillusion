@@ -4,7 +4,10 @@
  * One thread per instance: an instance outside the frustum is done at once; of the
  * others, every cluster is drawn whose own error is small enough on screen while the
  * error of the coarser clusters that would replace it is not, and that is itself inside
- * the frustum. What is found goes to `found`, in no order; `CsFinish` then gives each
+ * the frustum. An instance with many clusters to look at (a large model from close by)
+ * hands them out, a stretch of the table at a time, to the threads of `CsWork`: the
+ * stretches are noted behind the entries of `found`, and counted in `args`.
+ * What is found goes to `found`, in no order; `CsFinish` then gives each
  * material its stretch of the camera's region of `draws`, and `CsSort` moves every entry
  * into the stretch of its material. A material is drawn with one `drawIndirect`: as many
  * instances as it has entries.
@@ -18,7 +21,7 @@
  * `args` holds, as 32-bit words: the clusters found (which may be more than the region
  * holds), the triangles found, the clusters drawn, the clusters drawn for want of finer ones
  * that have not arrived, the instances and the
- * clusters the second look found hidden, two unused; then four draw arguments for each
+ * clusters the second look found hidden, the stretches handed out, one unused; then four draw arguments for each
  * material; then, for each material, its entries; then where its next entry goes.
  *
  * With `occlusion` the view camera also leaves out what is hidden behind the opaque
@@ -71,7 +74,12 @@ export function ClusterCull_cs(occlusion: boolean): string {
         occlusion: u32,
         // Pairs the notes have room for.
         lateCapacity: u32,
+        // Stretches of the table that can be handed out; they are kept in found, from capacity on.
+        workCapacity: u32,
     };
+
+    // Clusters one thread looks at.
+    const STRETCH = 256u;
 
     const ALL = 0xffffffffu;
     const NONE = 0xffffffffu;
@@ -211,6 +219,35 @@ ${occlusion ? /*wgsl*/ `
         }
     }
 
+    // What is to be drawn of a stretch of the clusters of one instance.
+    fn look(i: u32, m: mat4x4<f32>, scale: f32, start: u32, end: u32) {
+        let threshold = settings.lod.y;
+        for (var c = start; c < end; c = c + 1u) {
+            let cluster = clusters[c];
+            let own = (m * vec4<f32>(cluster.own.xyz, 1.0)).xyz;
+            let coarse = projected(own, cluster.own.w * scale, cluster.ownError * scale) > threshold;
+            if (coarse && cluster.want == NONE) {
+                continue;
+            }
+            if (cluster.parentError < 1e29) {
+                let parent = (m * vec4<f32>(cluster.parent.xyz, 1.0)).xyz;
+                if (projected(parent, cluster.parent.w * scale, cluster.parentError * scale) <= threshold) {
+                    continue;
+                }
+            }
+            let at = (m * vec4<f32>(cluster.cull.xyz, 1.0)).xyz;
+            if (outside(at, cluster.cull.w * scale) || hidden(at, cluster.cull.w * scale, i, c)) {
+                continue;
+            }
+            // Drawn for want of finer ones that have not arrived.
+            if (coarse) {
+                atomicAdd(&args[3], 1u);
+                atomicStore(&pages[cluster.want], 1u);
+            }
+            emit(i, cluster);
+        }
+    }
+
     // What is to be drawn of one instance.
     fn visit(i: u32) {
         let instance = instances[i];
@@ -241,30 +278,21 @@ ${occlusion ? /*wgsl*/ `
             let mid = (lo + hi) / 2u;
             if (clusters[mid].parentError > bound) { lo = mid + 1u; } else { hi = mid; }
         }
-
-        for (var c = 0u; c < lo; c = c + 1u) {
-            let cluster = clusters[c];
-            let own = (m * vec4<f32>(cluster.own.xyz, 1.0)).xyz;
-            let coarse = projected(own, cluster.own.w * scale, cluster.ownError * scale) > threshold;
-            if (coarse && cluster.want == NONE) {
-                continue;
+        if (lo <= STRETCH) {
+            look(i, m, scale, 0u, lo);
+            return;
+        }
+        let stretches = (lo + STRETCH - 1u) / STRETCH;
+        let base = atomicAdd(&args[6], stretches);
+        for (var k = 0u; k < stretches; k = k + 1u) {
+            let start = k * STRETCH;
+            let end = min(lo, start + STRETCH);
+            if (base + k < settings.workCapacity) {
+                found[settings.capacity + base + k] = Draw(i, start, end, 0u);
+            } else {
+                // no room for the note: this thread looks itself
+                look(i, m, scale, start, end);
             }
-            if (cluster.parentError < 1e29) {
-                let parent = (m * vec4<f32>(cluster.parent.xyz, 1.0)).xyz;
-                if (projected(parent, cluster.parent.w * scale, cluster.parentError * scale) <= threshold) {
-                    continue;
-                }
-            }
-            let at = (m * vec4<f32>(cluster.cull.xyz, 1.0)).xyz;
-            if (outside(at, cluster.cull.w * scale) || hidden(at, cluster.cull.w * scale, i, c)) {
-                continue;
-            }
-            // Drawn for want of finer ones that have not arrived.
-            if (coarse) {
-                atomicAdd(&args[3], 1u);
-                atomicStore(&pages[cluster.want], 1u);
-            }
-            emit(i, cluster);
         }
     }
 
@@ -273,6 +301,17 @@ ${occlusion ? /*wgsl*/ `
         if (id.x < settings.instances) {
             visit(id.x);
         }
+    }
+
+    // One thread for each stretch that was handed out.
+    @compute @workgroup_size(64)
+    fn CsWork(@builtin(global_invocation_id) id: vec3<u32>) {
+        if (id.x >= min(atomicLoad(&args[6]), settings.workCapacity)) {
+            return;
+        }
+        let note = found[settings.capacity + id.x];
+        let m = settings.objectMatrix * instances[note.instance].matrix;
+        look(note.instance, m, stretch(m), note.first, note.triangles);
     }
 ${occlusion ? /*wgsl*/ `
     // The second look: one thread for each note of the first.

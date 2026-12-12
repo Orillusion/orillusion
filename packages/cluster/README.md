@@ -25,7 +25,7 @@ npx orillusion-cluster model.glb model.oclm
 const mesh = await ClusterMesh.stream('model.oclm');   // resolves with the coarsest levels; the rest follows while it is drawn
 ```
 
-A file is compressed (about 7 bytes for each triangle of the original, all levels included) and ordered from coarse to fine, so a model is on screen after its first few kilobytes. `ClusterMesh.open('model.oclm')` fetches the finer levels only when a camera comes close enough to need them.
+A file is compressed (about 7 bytes for each triangle of the original, all levels included) and cut into pages: the first holds the coarsest levels of the whole model, so it is on screen after a few kilobytes; each other one holds a piece of the surface at one level. `ClusterMesh.open('model.oclm')` fetches, with requests for a range, the pieces a camera comes close to at the level it needs: of a large model only what is passed is downloaded.
 
 What is hidden behind the opaque scene is left out (`renderer.occlusionCulling`), and drawn in the very frame it comes into view.
 
@@ -33,6 +33,6 @@ Models with several materials (`renderer.materials`, `clusterModelFromObject`), 
 
 The builder alone, without the engine (Node, a worker): `import { ClusterBuilder } from '@orillusion/cluster/builder'`. To build off the main thread of a page: `buildClusterMeshInWorker(worker, input)` with a worker that runs `@orillusion/cluster/worker`.
 
-The coarser levels are made by the builder's own simplifier, or by [meshoptimizer](https://github.com/zeux/meshoptimizer)'s, which is faster and reports its errors truthfully: `ClusterBuilder.build(input, { simplifier: await meshoptSimplifier() })` with `import { meshoptSimplifier } from '@orillusion/cluster/meshopt'`. The worker module and the command line use it; only what imports that module loads the library.
+The coarser levels are made by the builder's own simplifier, or by [meshoptimizer](https://github.com/zeux/meshoptimizer)'s, which is faster (the builder measures the error of every level itself, with either): `ClusterBuilder.build(input, { simplifier: await meshoptSimplifier() })` with `import { meshoptSimplifier } from '@orillusion/cluster/meshopt'`. The worker module and the command line use it; only what imports that module loads the library.
 
 Rigid meshes with opaque or alpha-tested materials. See the guide (`docs/guide/cluster-lod.md` in the repository) for the options and the limits.

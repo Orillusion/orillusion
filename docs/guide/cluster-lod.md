@@ -25,7 +25,7 @@ renderer.clusterMesh = mesh;
 renderer.materials = materials;       // copies of the model's materials, in the order the mesh numbers them
 ```
 
-The builder needs neither the engine nor a browser. Building takes time (about 8 s for a million triangles on an M1 with the simplifier of meshoptimizer, 19 s with the builder's own), so build once and keep the result as a file. In a page, build in a worker, so the page does not stand still meanwhile:
+The builder needs neither the engine nor a browser. Building takes time (about 11 s for a million triangles on an M1 with the simplifier of meshoptimizer, 21 s with the builder's own), so build once and keep the result as a file. In a page, build in a worker, so the page does not stand still meanwhile:
 
 ```ts
 import { buildClusterMeshInWorker } from '@orillusion/cluster';
@@ -53,7 +53,9 @@ import { meshoptSimplifier } from '@orillusion/cluster/meshopt';
 const mesh = ClusterBuilder.build(input, { simplifier: await meshoptSimplifier() });
 ```
 
-With meshoptimizer a build takes less than half the time, the line between two materials stays exactly where it was, and the error a level reports is close to how far it really is from the original. The builder's own reports less than the truth: the largest distance measured was up to one and a half times what it reported on a smooth model and up to three times on models of hard edges. Its coarse levels therefore come into view earlier than `errorThreshold` says, with fewer triangles on such models and more error than asked for.
+With meshoptimizer a build takes about half the time, and the line between two materials stays exactly where it was.
+
+A simplifier adds up what its moves cost by a rule of its own, and that is not always how far the surface went: the builder's own came to two thirds of the truth on a smooth model and to a third on one of hard edges, and where a thin part folds up or a small one goes as a whole, both say next to nothing. So the builder measures. After a group is simplified it takes the distance from the new triangles to the original surface, and from the places that were dropped, in this round and the ones before, to the new surface; the error of a level is the larger of what the simplifier says and what is found. A part that is gone altogether counts for its size. `errorThreshold` then means what it says with either simplifier; a model of railings, cables and small loose parts keeps them until they are that small on screen, and draws more triangles from a distance than its smooth walls would need.
 
 `meshoptSimplifier({ normalWeight, maxErrorStep })`:
 
@@ -68,7 +70,7 @@ From the command line, for a binary glTF:
 npx orillusion-cluster model.glb model.oclm
 ```
 
-All triangle primitives of the file become one mesh, with the transforms of their nodes applied. The mesh numbers the materials of the file and keeps their names (`mesh.materialNames`, printed by the command); the materials themselves are made by the application and given to the renderer in that order. `--one-material` makes a mesh for a single material; `--own-simplifier` builds with the builder's own simplifier in place of meshoptimizer's. Compressed files (Draco, meshopt) have to be decompressed first.
+All triangle primitives of the file become one mesh, with the transforms of their nodes applied. The mesh numbers the materials of the file and keeps their names (`mesh.materialNames`, printed by the command); the materials themselves are made by the application and given to the renderer in that order. `--one-material` makes a mesh for a single material; `--own-simplifier` builds with the builder's own simplifier in place of meshoptimizer's; `--page-triangles` sets the size of the pages of the file (see below). Compressed files (Draco, meshopt) have to be decompressed first.
 
 ## Files and loading
 
@@ -77,19 +79,24 @@ const bytes = await mesh.serialize();                  // ArrayBuffer, compresse
 const mesh = await ClusterMesh.parse(bytes);
 const mesh = await ClusterMesh.load('model.oclm');     // all of it
 const mesh = await ClusterMesh.stream('model.oclm');   // as soon as there is something to draw; the rest follows
-const mesh = await ClusterMesh.open('model.oclm');     // as soon as there is something to draw; the rest when it is needed
+const mesh = await ClusterMesh.open('model.oclm');     // as soon as there is something to draw; then the pieces a camera comes close to
 ```
 
 A file is small and is drawn before it has arrived:
 
 * **Size.** Positions are stored in 16 bits along the longest side of the bounding box, normals in 2 × 10 bits, texture coordinates in 14 bits (`serialize({ positionBits, normalBits, uvBits })`, or `--position-bits` and so on), each as its difference from a guess: a triangle that continues from an edge of one before it names that edge and one more vertex, and a new vertex is guessed to lie across the edge from the other triangle's third corner. The result goes through deflate (the browser's own `DecompressionStream` reads it: no decoder to ship). The model of a million triangles in the table below is 41 MB as arrays and 7.2 MB as a file, about 7 bytes for each triangle of the original, with all its levels of detail; a model with many hard edges and seams gains less (the three sample models tried come to between a fifth and a quarter of their arrays). The server need not compress the file again.
-* **Order.** The clusters are stored from the coarsest to the finest, and the vertices in the order the clusters first use them, in pages. Any number of leading pages is a mesh of its own: the same surface, closed, with less detail. The first page is a few thousand triangles (21 KB for that model).
+* **Pages.** The first page holds the coarsest levels of the whole model, a few thousand triangles (some 20 KB): enough to draw it. Every other page holds a piece of the surface at one level, about 8 000 triangles of clusters that lie near each other (`serialize({ firstPageTriangles, pageTriangles })`). A page can be drawn once the pages with the coarser levels of its piece are there, and the file lists which those are. A vertex is stored once, in the first page that uses it. Whatever pages are there, with the pages they need, are a mesh of their own: the same surface, closed, finer in some places than in others.
 
 `ClusterMesh.stream(url)` resolves when the first page is there. Give the mesh to a renderer at once: it draws what has arrived, and more detail appears as pages come in, without any call. `mesh.progress` goes from 0 to 1, `mesh.complete` says whether all is there, `mesh.whenComplete` settles when it is and rejects if the request breaks off (the mesh keeps what it has and stays drawable). `ClusterMesh.fromStream(readableStream)` does the same for bytes that arrive some other way. A request is given up by the `signal` of the `RequestInit` passed as the second argument.
 
-`ClusterMesh.open(url)` also resolves with the first page, and then fetches nothing until it is needed: a renderer that draws the mesh closer than what is there allows asks for the next pages (it counts the clusters it had to draw for want of finer ones; `readStats().waiting`), and stops asking when what is there is fine enough. A model nobody comes close to stays a download of some tens of kilobytes. The pages are fetched with requests for a range (`Range: bytes=…`), up to 256 KB together (`{ requestBytes }`); a server that ignores the range sends the whole file with the first request, which works but saves nothing. `open` also takes a function `(from, to) => Promise<Uint8Array>` in place of the address, to read from a cache or a file handle. `mesh.loadAll()` fetches the rest, `mesh.loadError` holds the error of a request that failed (the next one tries again). The levels arrive in order, each for the whole mesh: coming close to one corner of a large model fetches that level for all of it.
+`ClusterMesh.open(url)` also resolves with the first page, and then fetches what is needed, where it is needed. A cluster whose finer ones have not arrived knows their page. Where a camera sees such a cluster larger than `errorThreshold` allows, the compute pass draws it anyway and marks the page; the renderer reads the marks back and the mesh fetches those pages, with the pages they need. When a page arrives the renderer works out at once which of its clusters are still too coarse, and asks on: a piece goes from its coarsest level to the one it needs in a row of requests, one level each. So:
 
-Reading a page takes some tens of milliseconds for 65 000 triangles, on the thread that calls it. The buffers on the GPU are made for the whole mesh when the first page arrives, and filled page by page.
+* a model nobody comes close to stays a download of some tens of kilobytes;
+* of a large model, a landscape or a building, what the camera passes is fetched, at the detail it is seen at. Flying low over the landscape of two million triangles of `samples/benchmark/Sample_ClusterTerrain.ts` for a quarter of a minute fetches half of its 13 MB; the first picture is there after the first request, a tenth of a second, where reading the whole file takes six.
+
+The pages are fetched with requests for a range (`Range: bytes=…`); pages that follow each other in the file go into one request, up to 256 KB (`{ requestBytes }`), four requests at a time. A server that ignores the range sends the whole file with the first request, which works but saves nothing. `open` also takes a function `(from, to) => Promise<Uint8Array>` in place of the address, to read from a cache or a file handle. `mesh.loadAll()` fetches the rest, `mesh.requestPages(pages)` some of it, `mesh.loadError` holds the error of a request that failed (the pages are asked for again when they are next needed). `mesh.pageCount`, `loadedPages`, `loadedBytes` and `pageInfo(page)` tell how far it is; `readStats().waiting` counts the clusters a camera drew for want of finer ones.
+
+Reading a page takes about ten milliseconds, on the thread that calls it. The arrays of the mesh and the buffers on the GPU are made for the whole mesh when it is opened, and filled page by page; what was fetched stays.
 
 Rounding moves a position by half a step at most (a 65 000th of the model's size by default); vertices at the same place stay at the same place, so no gaps open.
 
@@ -146,7 +153,7 @@ A mesh built with material numbers holds each material's triangles in clusters o
 
 Normal maps work: the engine derives the tangent frame in the fragment stage, so the mesh needs no tangents.
 
-For every camera that renders in a frame — the view camera, each shadow cascade, the six faces of a point light or a reflection probe, scene captures — a compute pass tests the instances against the frustum and then walks the clusters of each visible instance. It writes the picked clusters to a list, sorts them by material, and counts them into the arguments of one indirect draw for each material. Shadow cameras cull by their own frustum but pick the level of detail the view camera sees, so a shadow matches the surface that casts it.
+For every camera that renders in a frame — the view camera, each shadow cascade, the six faces of a point light or a reflection probe, scene captures — a compute pass tests the instances against the frustum and then walks the clusters of each visible instance — those that are there, a few hundred to a thread: an instance with many to look at, a large model from close by, hands them out to as many threads as it takes. It writes the picked clusters to a list, sorts them by material, and counts them into the arguments of one indirect draw for each material. Shadow cameras cull by their own frustum but pick the level of detail the view camera sees, so a shadow matches the surface that casts it.
 
 A cluster is drawn as one instance of 384 vertices (`maxTriangles × 3`), read from storage buffers in the vertex stage; clusters with fewer triangles pad with triangles without area.
 
@@ -156,26 +163,31 @@ A cluster is drawn as one instance of 384 vertices (`maxTriangles × 3`), read f
 
 | Case | median frame | drawn |
 | --- | --- | --- |
-| 2 500 instances of a 130 000 triangle model, `ClusterRenderer` | 22 ms | 26 000 clusters, 3.1 million triangles |
+| 2 500 instances of a 130 000 triangle model, `ClusterRenderer` | 23 ms | 27 000 clusters, 3.2 million triangles |
 | the same through `InstanceDrawComponent`, no level of detail | 180 to 270 ms | every triangle of every instance in view |
 | 10 000 instances of a million triangle model, `ClusterRenderer` | 22 ms | 25 000 clusters, 2.6 million triangles |
 | the same with a wall after every fourth row and the camera low (`?walls=1`) | 21 ms | 35 000 clusters, 4.0 million triangles; 1 400 instances and 1 800 clusters left out |
 | that scene with `occlusionCulling = false` | 21 ms | 40 000 clusters, 4.4 million triangles |
+| one landscape of two million triangles, opened and fetched in flight (`Sample_ClusterTerrain.ts`) | 10 ms | 2 200 clusters, 280 000 triangles; half of the file fetched |
+| the same with the whole file read | 11 ms | 1 900 clusters, 240 000 triangles |
+| a landscape of four million triangles, fetched in flight (`?nu=1448`) | 8 ms | 1 500 clusters, 190 000 triangles; 36 % of 29 MB fetched |
 
-The third scene holds ten thousand million triangles and can not be drawn the other way at all.
+The third scene holds ten thousand million triangles and can not be drawn the other way at all. A landscape of 8.4 million triangles was built (160 s), written (50 MB, 2 400 pages) and opened in Node; opening reads 100 KB, and two of its finest pages bring 125 others with them, 3 MB.
 
 The simplifier decides these numbers more than anything else. The same scenes, by what built the model:
 
 | Simplifier | 2 500 × 130 000 | 10 000 × a million | build of the million |
 | --- | --- | --- | --- |
-| the builder's own | 16 ms, 1.3 million triangles | 47 ms, 10.8 million | 19 s |
-| meshoptimizer, `normalWeight` 0.1 (the default) | 22 ms, 3.1 million | 22 ms, 2.6 million | 8 s |
-| meshoptimizer, `normalWeight` 0 | 17 ms, 1.4 million | 18 ms, 1.3 million | 8 s |
-| meshoptimizer, `normalWeight` 0.2 | 32 ms, 6.2 million | 33 ms, 6.5 million | 8 s |
+| the builder's own | 21 ms, 2.0 million triangles | 55 ms, 10.9 million | 21 s |
+| meshoptimizer, `normalWeight` 0.1 (the default) | 23 ms, 3.2 million | 22 ms, 2.6 million | 11 s |
 
-The model is knobbly down to the size of its triangles, which is the hard case for the weight of the normals: every triangle taken out turns some. With 0 the relief is gone from the instances at a distance and they are shaded smooth; from 0.1 on the picture is close to that of the builder's own simplifier. The builder's own draws fewer triangles of the small model close by, where it reports less error than it makes, and many more of the large one far away, where its coarse levels are held up by the outlines of their groups.
+Before the builder measured the error of its levels (see above), its own simplifier drew 1.3 million triangles in the first scene, with up to one and a half times the error asked for; and meshoptimizer's drew, with `normalWeight` 0, 1.4 and 1.3 million in the two scenes, and with 0.2, 6.2 and 6.5 million.
 
-Occlusion culling pays by what it hides, and by what the hidden things cost: with the coarse levels of meshoptimizer the instances behind the walls are a few clusters each, and leaving them out is within the noise. With the builder's own simplifier the same scene took 43 ms with occlusion culling and 56 ms without. A larger `errorThreshold` trades detail for time directly.
+The model is knobbly down to the size of its triangles, which is the hard case for the weight of the normals: every triangle taken out turns some. With 0 the relief is gone from the instances at a distance and they are shaded smooth; from 0.1 on the picture is close to that of the builder's own simplifier. The builder's own draws many more triangles of the large model far away, where its coarse levels are held up by the outlines of their groups.
+
+Occlusion culling pays by what it hides, and by what the hidden things cost: with the coarse levels of meshoptimizer the instances behind the walls are a few clusters each, and leaving them out is within the noise. A larger `errorThreshold` trades detail for time directly.
+
+The clusterizer of meshoptimizer (`buildMeshlets` and its two variants) was tried in place of the builder's own and left out: on the knobbly ring it drew 5 to 10 % fewer triangles at the same error, on the two sample models of hard edges up to 40 % more, and it took longer.
 
 ## Limits
 
@@ -183,7 +195,9 @@ Occlusion culling pays by what it hides, and by what the hidden things cost: wit
 * Cluster renderers can share a material; a `MeshRenderer` cannot use the material of a cluster renderer (give it a `material.clone()`). On a device without `indirect-first-instance` two renderers can share one only at the same place of their materials and with the same `maxDrawnClusters`.
 * Opaque and alpha-tested materials. Blended materials are drawn, but unsorted within the renderer.
 * Vertices carry a position, a normal and one set of texture coordinates: no vertex colours, no second set, no tangents (anisotropy and hair shading, which need them, are not supported; normal maps are).
-* A file is read from its start, level by level: `ClusterMesh.open` stops where the detail is enough, but cannot fetch one part of a model without the rest of that level, and never lets go of what it fetched. The arrays and the GPU buffers are made for the whole mesh at once.
+* `ClusterMesh.open` fetches a model piece by piece, and never lets go of what it fetched: a model that is walked all over ends up all in memory. The arrays and the GPU buffers are made for the whole mesh at once, so a single model is limited by what one storage buffer may hold (`maxStorageBufferBindingSize`: 128 MB by default, some four million vertices; more with `canvasConfig.requiredLimits`).
+* A piece gets finer one level a request: at a new place the finest level is there after as many round trips as there are levels between, a dozen for a model of a million triangles.
+* A model that comes out from behind an occluder as a whole, and is large and close, is looked at by one thread in that one frame (the second look of occlusion culling does not hand out its clusters).
 * On a device without `indirect-first-instance`, `maxDrawnClusters` is divided evenly among the materials, only the first camera of a frame picks its own clusters, and nothing is left out for being hidden.
 * Occlusion culling tests boxes against a pyramid of the picture's depth: a cluster behind a thin or distant occluder a few pixels wide is drawn.
 * The view camera's level of detail is measured with 32-bit floats: with `useRTE` or far from the origin it loses precision.
