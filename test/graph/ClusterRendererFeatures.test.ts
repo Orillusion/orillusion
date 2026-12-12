@@ -357,6 +357,69 @@ await test('a file that breaks off leaves a mesh that says so and draws what it 
     await settle(engine, 4);
 })
 
+await test('a mesh that is opened fetches its finer levels when the camera comes close, and only then', async () => {
+    const bytes = new Uint8Array(await plain.serialize({ firstPageTriangles: 512, pageTriangles: 2048 })), pages = pagesOf(bytes.buffer);
+    if (pages.length < 8) throw new Error(`${pages.length} pages`);
+    const asked: number[][] = [];
+    let fail = 0;
+    const mesh = await ClusterMesh.open(async (from, to) => {
+        asked.push([from, to]);
+        if (fail-- > 0) throw new Error('no connection');
+        return bytes.slice(from, to);
+    }, { requestBytes: 1 });
+    // the header and the first page came with the first request
+    expect(asked.length).tobe(1);
+    expect(mesh.onDemand).tobe(true);
+    expect(mesh.loadedClusters).tobe(pages[0].clusters);
+
+    const object = new Object3D();
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = mesh;
+    renderer.material = unlit(1, 0, 0);
+    scene.addChild(object);
+    // far away the first page is all it takes
+    camera.lookAt(new Vector3(0, 150, 0.01), new Vector3(0, 0, 0));
+    await settle(engine, 16);
+    noErrors();
+    expect((await renderer.readStats()).waiting).tobe(0);
+    expect(asked.length).tobe(1);
+
+    // nearer some of it is asked for, page by page; a request that fails is made again
+    fail = 1;
+    camera.lookAt(new Vector3(0, 5, 0.01), new Vector3(0, 0, 0));
+    const loaded = () => pages.findIndex(page => page.clusters === mesh.loadedClusters) + 1;
+    let before = -1;
+    for (let i = 0; i < 40 && before !== asked.length; i++) { before = asked.length; await settle(engine, 12); }
+    noErrors();
+    const some = loaded();
+    if (!(some > 1 && some < pages.length)) throw new Error(`${some} of ${pages.length} pages at a middle distance, ${JSON.stringify(await renderer.readStats())}, ${asked.length} requests, ${mesh.loadError}`);
+    expect((await renderer.readStats()).waiting).tobe(0);
+    // one request a page after the first, and the one that failed
+    expect(asked.length).tobe(some + 1);
+    expect(asked[asked.length - 1][1]).tobe(pages[some - 1].end);
+    expect(mesh.complete).tobe(false);
+
+    // close, and with next to no error allowed, all of it
+    renderer.errorThreshold = 0.02;
+    camera.lookAt(new Vector3(0, 3, 0.01), new Vector3(0, 0, 0));
+    await Promise.race([mesh.whenComplete, new Promise((_, reject) => setTimeout(() => reject(new Error(`still ${loaded()} of ${pages.length} pages`)), 20000))]);
+    expect(mesh.complete).tobe(true);
+    expect(mesh.loadedError).tobe(0);
+    const picture = await shot();
+    noErrors();
+    if (count(picture, 0, 16, isRed) < 8) throw new Error('nothing drawn: ' + rows(picture));
+    expect((await renderer.readStats()).waiting).tobe(0);
+    object.destroy();
+    await settle(engine, 4);
+
+    // and all at once, for whoever wants it all
+    const whole = await ClusterMesh.open(async (from, to) => bytes.slice(from, to));
+    expect(whole.complete).tobe(false);
+    await whole.loadAll();
+    expect(whole.complete).tobe(true);
+    expect(whole.indices.every((value, i) => value === mesh.indices[i])).tobe(true);
+})
+
 await test('a normal map shades the clusters, and a model keeps its materials', async () => {
     // two spheres of a model, one material each
     const model = new Object3D();

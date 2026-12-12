@@ -13,7 +13,8 @@ import { Sample_ClusterLOD } from './Sample_ClusterLOD';
 // slow connection: it is drawn from the first page on and gets finer as the rest arrives.
 // Click an instance to mark it; click it again with shift to hide it.
 // Parameters: ?kbps=300 (speed of the connection, kilobytes a second; 0 for no limit),
-// ?nu=362 (the model has nu * nu triangles), ?instances=400.
+// ?nu=362 (the model has nu * nu triangles), ?instances=400, ?demand=1 (fetch the finer
+// levels only when the camera comes close enough to need them: zoom in and watch).
 export class Sample_ClusterModel {
     scene: Scene3D;
 
@@ -23,6 +24,7 @@ export class Sample_ClusterModel {
         const kbps = Number(query.get('kbps') ?? 300);
         const nu = Number(query.get('nu') ?? 362);
         const instances = Number(query.get('instances') ?? 400);
+        const demand = query.get('demand') === '1';
 
         const engine = await Engine3D.init({ setting: { pick: { enable: true, mode: 'pixel' }, shadow: { enable: false } } as any });
         this.scene = new Scene3D();
@@ -82,7 +84,13 @@ export class Sample_ClusterModel {
                 if (sent >= file.length) feed.close();
             },
         });
-        const mesh = await ClusterMesh.fromStream(stream);
+        // Or stretch by stretch, as a server answers requests for a range.
+        const mesh = demand ? await ClusterMesh.open(async (from, to) => {
+            const bytes = file.slice(from, to);
+            if (kbps > 0) await new Promise(r => setTimeout(r, 30 + bytes.length / (kbps * 1.024)));
+            sent += bytes.length;
+            return bytes;
+        }) : await ClusterMesh.fromStream(stream);
         const firstPicture = performance.now() - started;
 
         const lit = (r: number, g: number, b: number, roughness: number, metallic: number) => {
@@ -134,7 +142,8 @@ export class Sample_ClusterModel {
             const stats = await renderer.readStats();
             label.textContent = `${triangles.toLocaleString()} triangles: ${megabytes(file.length)} as a file, ${megabytes(arrays)} as arrays\n`
                 + `first picture after ${(firstPicture / 1000).toFixed(1)} s, `
-                + (complete ? `all of it after ${(complete / 1000).toFixed(1)} s` : `${Math.round(mesh.progress * 100)} % there`) + '\n'
+                + (complete ? `all of it after ${(complete / 1000).toFixed(1)} s` : `${Math.round(mesh.progress * 100)} % there`)
+                + (demand ? `, ${megabytes(sent)} fetched on demand` : '') + '\n'
                 + (stats ? `drawn: ${stats.clusters.toLocaleString()} clusters, ${stats.triangles.toLocaleString()} triangles\n` : '')
                 + picked;
         };

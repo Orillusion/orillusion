@@ -40,6 +40,8 @@ export interface ClusterStats {
     wanted: number;
     /** Triangles drawn. */
     triangles: number;
+    /** Of `clusters`: drawn for want of finer ones, which have not arrived yet (see {@link ClusterMesh.stream}, {@link ClusterMesh.open}). */
+    waiting: number;
     /** Of `clusters`: hidden in the frame before, found in view and drawn by the second look. */
     late: number;
     /** Instances in the frustum that were left out as a whole, hidden behind the opaque scene. */
@@ -89,6 +91,8 @@ const PULL_GROUP: { [passType: number]: number } = {
  * be hidden ({@link setInstanceVisible}) and be found from a point on it ({@link instanceAt}).
  *
  * A mesh that is still arriving ({@link ClusterMesh.stream}) is drawn with what is there.
+ * Of a mesh that is fetched on demand ({@link ClusterMesh.open}) the renderer asks for
+ * finer levels when the view camera comes closer than what is there allows.
  *
  * The mesh is rigid: no skin, no morph targets. The materials are opaque or alpha-tested,
  * and belong to this renderer alone: they carry the renderer's buffers, so neither a
@@ -625,6 +629,26 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         pass.end();
         gpu.endCommandEncoder(command);
         this._culledCameras.set(camera, region);
+        if (mesh.onDemand && !mesh.complete && camera === view.camera && !this._asking) this._askForMore(device, mesh, slot.args);
+    }
+
+    private _asking: boolean = false;
+
+    /** Of a mesh that is fetched on demand: have it fetch more when the view camera drew clusters for want of finer ones. */
+    private _askForMore(device: GPUDevice, mesh: ClusterMesh, args: GPUBuffer): void {
+        this._asking = true;
+        const read = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const command = device.createCommandEncoder();
+        command.copyBufferToBuffer(args, 12, read, 0, 4);
+        device.queue.submit([command.finish()]);
+        read.mapAsync(GPUMapMode.READ).then(() => {
+            const waiting = new Uint32Array(read.getMappedRange())[0];
+            read.unmap();
+            if (waiting > 0 && this._mesh === mesh) mesh.requestMore();
+        }, () => { }).then(() => {
+            read.destroy();
+            this._asking = false;
+        });
     }
 
     /** @internal See {@link CameraCullHooks}: what the first look left out is tested against the depth of this frame. */
@@ -764,7 +788,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         read.destroy();
         return {
             clusters: words[2] + words[10], wanted: words[0] + words[8], triangles: words[1] + words[9],
-            late: words[10], occludedInstances: words[12], occludedClusters: words[13],
+            late: words[10], occludedInstances: words[12], occludedClusters: words[13], waiting: words[3] + words[11],
         };
     }
 

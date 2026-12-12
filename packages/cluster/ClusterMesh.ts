@@ -47,6 +47,37 @@ interface FileHeader {
     pages: PageInfo[];
 }
 
+/**
+ * Reads a stretch of a file for {@link ClusterMesh.open}: the bytes from `from` up to,
+ * not including, `to`; fewer where the file ends before `to`.
+ */
+export type ClusterRangeReader = (from: number, to: number) => Promise<Uint8Array>;
+
+/** Bytes asked for at first: enough for the header and the first page of most files. */
+const FIRST_REQUEST = 65536;
+/** Pages are asked for together until they come to this many bytes. */
+const REQUEST_BYTES = 262144;
+
+/** A reader of the file at `url`, by requests for a range. */
+function rangesOf(url: string, init?: RequestInit): ClusterRangeReader {
+    // All of the file, from a server that answers a request for a range with everything.
+    let whole: Uint8Array | null = null;
+    return async (from, to) => {
+        if (!whole) {
+            const headers = new Headers(init?.headers);
+            headers.set('Range', `bytes=${from}-${to - 1}`);
+            const response = await fetch(url, { ...init, headers });
+            // Past the end of the file there is nothing.
+            if (response.status === 416) return new Uint8Array(0);
+            if (!response.ok) throw new Error(`ClusterMesh: ${url} answered ${response.status}`);
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            if (response.status === 206) return bytes;
+            whole = bytes;
+        }
+        return whole.subarray(from, to);
+    };
+}
+
 /** Bytes as they arrive, handed out in the lengths asked for. */
 class ByteSource {
     private _chunks: Uint8Array[] = [];
@@ -145,6 +176,16 @@ export class ClusterMesh {
      * off. The mesh keeps, and draws, what had arrived.
      */
     public whenComplete: Promise<void> = Promise.resolve();
+    /**
+     * Whether the finer levels are fetched only when asked for ({@link ClusterMesh.open}):
+     * by a renderer that draws the mesh closer than what is there allows, or by {@link loadAll}.
+     */
+    public onDemand: boolean = false;
+    /** Why the last request of a mesh that is fetched on demand failed; the next one tries again. */
+    public loadError: Error | null = null;
+
+    private _pages: { header: FileHeader, read: ClusterRangeReader, next: number, at: number, first: Uint8Array | null, done: () => void, requestBytes: number } | null = null;
+    private _loading: Promise<void> | null = null;
 
     public get clusterCount(): number {
         return this.clusters.length / CLUSTER_STRIDE;
@@ -307,6 +348,77 @@ export class ClusterMesh {
         return ClusterMesh.fromStream(response.body);
     }
 
+    /**
+     * Open a mesh written with {@link serialize} and fetch of it what is needed: the
+     * coarsest levels now, and finer ones when a {@link ClusterRenderer} draws the mesh
+     * closer than what is there allows. A mesh nobody comes close to stays a small
+     * download. The server has to answer requests for a range (`Range: bytes=…`); from
+     * one that does not the whole file arrives with the first request.
+     *
+     * The levels arrive in order, each for the whole mesh: coming close to one part of a
+     * large model fetches that level for all of it.
+     * @param source the address of the file, or a function that reads a stretch of it
+     * @param options `init` for the requests; `requestBytes`, up to which pages are asked
+     * for together (262 144 by default)
+     */
+    public static async open(source: string | ClusterRangeReader, options: { init?: RequestInit, requestBytes?: number } = {}): Promise<ClusterMesh> {
+        const read = typeof source === 'string' ? rangesOf(source, options.init) : source;
+        let bytes = await read(0, FIRST_REQUEST);
+        if (bytes.length < 12) throw new Error('ClusterMesh: not a cluster mesh');
+        const length = 12 + new DataView(bytes.buffer, bytes.byteOffset, 12).getUint32(8, true);
+        if (bytes.length < length) {
+            const rest = await read(bytes.length, length), joined = new Uint8Array(bytes.length + rest.length);
+            joined.set(bytes); joined.set(rest, bytes.length);
+            bytes = joined;
+        }
+        const { mesh, header } = ClusterMesh._begin(new DataView(bytes.buffer, bytes.byteOffset, 12), bytes.subarray(12, length));
+        mesh.onDemand = true;
+        let done: () => void = () => { };
+        mesh.whenComplete = new Promise<void>(resolve => done = resolve);
+        mesh._pages = { header, read, next: 0, at: length, first: bytes, done, requestBytes: options.requestBytes ?? REQUEST_BYTES };
+        await mesh._more(1);
+        return mesh;
+    }
+
+    /**
+     * Ask a mesh that is fetched on demand for its next finer levels; nothing when a
+     * request is on its way or all is there. A {@link ClusterRenderer} calls it.
+     * @returns whether there is, or now will be, more on its way
+     */
+    public requestMore(): boolean {
+        if (!this._pages || this.complete) return false;
+        this._loading ??= this._more(Infinity).then(() => { this.loadError = null; }, error => { this.loadError = error; }).then(() => { this._loading = null; });
+        return true;
+    }
+
+    /** Fetch all of a mesh that is fetched on demand. */
+    public async loadAll(): Promise<void> {
+        while (this.requestMore()) {
+            await this._loading;
+            if (this.loadError) throw this.loadError;
+        }
+    }
+
+    /** Fetch the next pages: at most `most` of them, and no more than a request's worth. */
+    private async _more(most: number): Promise<void> {
+        const state = this._pages!, pages = state.header.pages;
+        let until = state.next, bytes = 0;
+        while (until < pages.length && until - state.next < most && (until === state.next || bytes + pages[until].bytes <= state.requestBytes)) bytes += pages[until++].bytes;
+        const first = state.first;
+        state.first = null;
+        const data = first && first.length >= state.at + bytes ? first.subarray(state.at, state.at + bytes) : await state.read(state.at, state.at + bytes);
+        if (data.length < bytes) throw new Error('ClusterMesh: the data is cut short');
+        const source = new ByteSource(null, data);
+        for (; state.next < until; state.next++) {
+            await this._readPage(source, state.header, pages[state.next]);
+            state.at += pages[state.next].bytes;
+        }
+        if (state.next === pages.length) {
+            if (!this.complete) throw new Error('ClusterMesh: the file holds less than its header says');
+            state.done();
+        }
+    }
+
     /** As {@link stream}, for bytes that arrive some other way than by a request. */
     public static fromStream(stream: ReadableStream<Uint8Array>): Promise<ClusterMesh> {
         return ClusterMesh._read(new ByteSource(stream.getReader()));
@@ -328,17 +440,8 @@ export class ClusterMesh {
             throw new Error('ClusterMesh: not a cluster mesh');
         }
         if (head.getUint32(0, true) !== MAGIC) throw new Error('ClusterMesh: not a cluster mesh');
-        const version = head.getUint32(4, true);
-        if (version !== VERSION) throw new Error(`ClusterMesh: version ${version}, this build reads version ${VERSION}`);
-        const header: FileHeader = JSON.parse(new TextDecoder().decode(await source.read(head.getUint32(8, true))));
-        const mesh = new ClusterMesh();
-        mesh.vertices = new Float32Array(header.vertices * CLUSTER_VERTEX_STRIDE);
-        mesh.indices = new Uint32Array(header.indices);
-        mesh.clusters = new Float32Array(header.clusters * CLUSTER_STRIDE);
-        mesh.maxTriangles = header.maxTriangles; mesh.triangleCount = header.triangles; mesh.levels = header.levels;
-        mesh.sphere.set(header.sphere); mesh.lodSphere.set(header.lodSphere); mesh.min.set(header.min); mesh.max.set(header.max);
-        mesh.materialNames = header.materials?.length ? header.materials : [''];
-        const pages = header.pages ?? [];
+        const { mesh, header } = ClusterMesh._begin(head, await source.read(head.getUint32(8, true)));
+        const pages = header.pages;
         if (pages.length) await mesh._readPage(source, header, pages[0]);
         const rest = (async () => {
             for (let p = 1; p < pages.length; p++) await mesh._readPage(source, header, pages[p]);
@@ -348,6 +451,23 @@ export class ClusterMesh {
         rest.catch(() => { });
         mesh.whenComplete = rest;
         return mesh;
+    }
+
+    /** A mesh as large as the header of a file says, with nothing in it yet. */
+    private static _begin(head: DataView, json: Uint8Array): { mesh: ClusterMesh, header: FileHeader } {
+        if (head.getUint32(0, true) !== MAGIC) throw new Error('ClusterMesh: not a cluster mesh');
+        const version = head.getUint32(4, true);
+        if (version !== VERSION) throw new Error(`ClusterMesh: version ${version}, this build reads version ${VERSION}`);
+        const header: FileHeader = JSON.parse(new TextDecoder().decode(json));
+        header.pages ??= [];
+        const mesh = new ClusterMesh();
+        mesh.vertices = new Float32Array(header.vertices * CLUSTER_VERTEX_STRIDE);
+        mesh.indices = new Uint32Array(header.indices);
+        mesh.clusters = new Float32Array(header.clusters * CLUSTER_STRIDE);
+        mesh.maxTriangles = header.maxTriangles; mesh.triangleCount = header.triangles; mesh.levels = header.levels;
+        mesh.sphere.set(header.sphere); mesh.lodSphere.set(header.lodSphere); mesh.min.set(header.min); mesh.max.set(header.max);
+        mesh.materialNames = header.materials?.length ? header.materials : [''];
+        return { mesh, header };
     }
 
     private async _readPage(source: ByteSource, header: FileHeader, page: PageInfo): Promise<void> {

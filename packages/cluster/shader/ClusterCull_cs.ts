@@ -14,7 +14,8 @@
  * only the start is there: its finest clusters so far are drawn whatever their error.
  *
  * `args` holds, as 32-bit words: the clusters found (which may be more than the region
- * holds), the triangles found, the clusters drawn, one unused, the instances and the
+ * holds), the triangles found, the clusters drawn, the clusters drawn for want of finer ones
+ * that have not arrived, the instances and the
  * clusters the second look found hidden, two unused; then four draw arguments for each
  * material; then, for each material, its entries; then where its next entry goes.
  *
@@ -248,6 +249,10 @@ ${occlusion ? /*wgsl*/ `
             let at = (m * vec4<f32>(cluster.cull.xyz, 1.0)).xyz;
             if (outside(at, cluster.cull.w * scale) || hidden(at, cluster.cull.w * scale, i, c)) {
                 continue;
+            }
+            // Drawn for want of finer ones that have not arrived.
+            if (cluster.ownError < settings.lod.w && projected(own, cluster.own.w * scale, cluster.ownError * scale) > threshold) {
+                atomicAdd(&args[3], 1u);
             }
             emit(i, cluster);
         }
