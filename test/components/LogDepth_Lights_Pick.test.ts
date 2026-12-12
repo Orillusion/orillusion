@@ -1,5 +1,6 @@
 import { test, expect, end } from '../util'
-import { BitmapTexture2D, BoxGeometry, CameraUtil, Color, Engine3D, LitMaterial, MeshRenderer, Object3D, PlaneGeometry, PointLight, Scene3D, UnLitMaterial, Vector3, View3D } from '@orillusion/core';
+import { BitmapTexture2D, BoxGeometry, CameraUtil, Color, Engine3D, LitMaterial, Matrix4, MeshRenderer, Object3D, PlaneGeometry, PointLight, Scene3D, SphereGeometry, UnLitMaterial, Vector3, View3D } from '@orillusion/core';
+import { ClusterRenderer, clusterMeshFromGeometry } from '@orillusion/cluster';
 import { Baseline, captureGrid, createVisualEngine, settle } from '../visual/VisualHarness';
 
 // Things a map application needs of the engine: point lights under logarithmic depth,
@@ -91,6 +92,58 @@ await test('picking by pixel reports no item id for an ordinary mesh', async () 
     noErrors();
     expect(compute._outBuffer.outFloat32Array[12]).tobe(2);
     expect(compute.getPickMeshSubID()).tobe(-1);
+})
+
+await test('a cluster renderer is drawn under logarithmic depth, and a picked point leads to its instance', async () => {
+    light.enable = false;
+    const object = new Object3D();
+    object.y = 150;
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = clusterMeshFromGeometry(new SphereGeometry(1, 64, 48));
+    const red = new UnLitMaterial();
+    red.baseColor = new Color(1, 0, 0, 1);
+    renderer.material = red;
+    // two balls 150 across, 500 to each side
+    renderer.setInstances([1, -1].map(side => {
+        const m = new Matrix4().identity();
+        m.rawData[0] = m.rawData[5] = m.rawData[10] = 150;
+        m.rawData[12] = side * 500;
+        return m;
+    }));
+    scene.addChild(object);
+    const picture = await shot();
+    noErrors();
+    const isRed = (c: number[]) => c[0] > 0.3 && c[0] > c[1] * 3;
+    // 500 of the 995 that half the picture is wide: columns 3 and 12 of 16
+    if (!isRed(cell(picture, 3)) || !isRed(cell(picture, 12)) || isRed(cell(picture, 8))) throw new Error('expected a ball on each side: ' + [3, 8, 12].map(x => cell(picture, x).map(v => v.toFixed(2))).join(' / '));
+
+    const compute = (view.pickFire as any)._pickCompute, input: any = engine.inputSystem, ctx = engine.context3D;
+    const pickAt = async (x: number): Promise<{ id: number, position: Vector3 }> => {
+        input.mouseX = x * ctx.windowWidth / ctx.pixelRatio;
+        input.mouseY = 0.5 * ctx.windowHeight / ctx.pixelRatio;
+        // the answer is read back some frames later
+        for (let i = 0; i < 8; i++) {
+            compute.compute(view);
+            await settle(engine, 2);
+        }
+        return { id: compute.getPickMeshID(), position: compute.getPickWorldPosition().clone() };
+    };
+    const found: number[] = [];
+    for (const x of [0.25, 0.75]) {
+        const hit = await pickAt(x);
+        noErrors();
+        expect(hit.id).tobe(object.transform.worldMatrix.index);
+        if (!(Math.abs(Math.abs(hit.position.x) - 500) < 160 && hit.position.y > 150)) throw new Error(`picked at ${hit.position.x.toFixed(0)}, ${hit.position.y.toFixed(0)}, ${hit.position.z.toFixed(0)}`);
+        const instance = renderer.instanceAt(hit.position);
+        // instance 0 is the one at +500
+        expect(instance).tobe(hit.position.x > 0 ? 0 : 1);
+        found.push(instance);
+    }
+    if (found[0] === found[1]) throw new Error(`both sides gave instance ${found[0]}`);
+    object.destroy();
+    light.enable = true;
+    await settle(engine, 4);
+    noErrors();
 })
 
 setTimeout(end, 500)

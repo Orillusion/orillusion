@@ -2,7 +2,8 @@ import {
     BoundingBox, Camera3D, CameraCullHooks, CameraCulled, ClusterLightingBuffer, Context3D, GeometryBase, Matrix4, MeshRenderer,
     PassType, Reference, RenderContext, RendererPassState, StorageGPUBuffer, Time, Vector3, VertexAttributeName, View3D,
 } from '@orillusion/core';
-import { ClusterMesh, CLUSTER_STRIDE } from './ClusterMesh';
+import { invertAffine } from './ClusterGeometry';
+import { ClusterMesh, CLUSTER_STRIDE, CLUSTER_VERTEX_STRIDE } from './ClusterMesh';
 import { ClusterCull_cs } from './shader/ClusterCull_cs';
 import { ClusterPull } from './shader/ClusterPull';
 
@@ -12,11 +13,15 @@ interface MeshBuffers {
     indices: StorageGPUBuffer;
     clusters: GPUBuffer;
     users: number;
+    /** How much of the mesh is in them; a mesh that is still arriving has more each time. */
+    uploadedClusters: number;
+    uploadedIndices: number;
+    uploadedVertices: number;
 }
 
 /** What one camera of a frame draws from. */
 interface CullRegion {
-    /** `drawIndirect` arguments, then the clusters found and the triangles drawn. */
+    /** Counts, then the `drawIndirect` arguments of each material; see `ClusterCull_cs`. */
     args: GPUBuffer;
     settings: GPUBuffer;
     bindGroup: GPUBindGroup | null;
@@ -33,7 +38,10 @@ export interface ClusterStats {
 }
 
 const SETTINGS_BYTES = 256;
-const ARGS_BYTES = 32;
+/** Words of the draw arguments before those of the first material. */
+const ARGS_HEAD = 8;
+/** Floats per instance: a matrix and a colour. */
+const INSTANCE_FLOATS = 20;
 
 /**
  * Bind group each kind of pass has free for the buffers of the vertex stage. Passes that
@@ -65,9 +73,15 @@ const PULL_GROUP: { [passType: number]: number } = {
  * the shadow cameras, reflection probes and captures. Shadows use the level of detail
  * the view camera sees.
  *
- * The mesh is rigid: no skin, no morph targets. The material is opaque or alpha-tested,
- * and belongs to this renderer alone: it carries the renderer's buffers, so neither a
- * `MeshRenderer` nor another cluster renderer can share it (give each a
+ * A mesh of several materials ({@link ClusterMesh.materialNames}) takes as many in
+ * `materials`, in that order. An instance can have a colour ({@link setInstanceColor}),
+ * be hidden ({@link setInstanceVisible}) and be found from a point on it ({@link instanceAt}).
+ *
+ * A mesh that is still arriving ({@link ClusterMesh.stream}) is drawn with what is there.
+ *
+ * The mesh is rigid: no skin, no morph targets. The materials are opaque or alpha-tested,
+ * and belong to this renderer alone: they carry the renderer's buffers, so neither a
+ * `MeshRenderer` nor another cluster renderer can share them (give each a
  * `material.clone()`). Materials built on the engine's standard vertex stage work
  * (`LitMaterial`, `UnLitMaterial`).
  *
@@ -90,7 +104,14 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     private _instanceCount: number = 0;
     private _instances: StorageGPUBuffer | null = null;
     private _instancesDirty: boolean = false;
+    private _instancesFrom: number = 0;
+    private _instancesTo: number = 0;
+    private _useColors: boolean = false;
     private _draws: StorageGPUBuffer | null = null;
+    /** What a camera found, before it is sorted by material into `_draws`. */
+    private _found: GPUBuffer | null = null;
+    /** Entries a material has room for where draws all start at instance 0; else 0. */
+    private _slots: number = 0;
     private _maxDrawn: number = 1 << 16;
     private readonly _regionCount: number = Math.max(1, ClusterRenderer.CULL_CAMERAS);
     private _regions: CullRegion[] = [];
@@ -99,6 +120,8 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     private _hookScene: any = null;
 
     private static _meshBuffers: WeakMap<ClusterMesh, Map<Context3D, MeshBuffers>> = new WeakMap();
+    /** @internal For tests: draw as a device without `indirect-first-instance` does. */
+    public static noFirstInstance: boolean = false;
 
     constructor() {
         super();
@@ -118,6 +141,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         this._releaseMesh();
         this._mesh = mesh;
         this._releaseRegions();
+        this._leaves = null;
         if (mesh && !this._instanceCount) this.setInstances(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
         else this._updateBounds();
     }
@@ -134,8 +158,9 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         value = Math.max(1, Math.floor(value));
         if (value === this._maxDrawn) return;
         this._maxDrawn = value;
-        // Let go, not destroyed: bind groups of the frame in flight still name it.
+        // Let go, not destroyed: bind groups of the frame in flight still name them.
         this._draws = null;
+        this._found = null;
         this._releaseRegions();
     }
 
@@ -150,14 +175,13 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
      * @param count instances to take from `matrices`; all of them by default
      */
     public setInstances(matrices: Float32Array | Matrix4[], count?: number): void {
-        let data: Float32Array;
-        if (matrices instanceof Float32Array) {
-            count = Math.min(count ?? Infinity, Math.floor(matrices.length / 16));
-            data = matrices.slice(0, count * 16);
-        } else {
-            count = Math.min(count ?? Infinity, matrices.length);
-            data = new Float32Array(count * 16);
-            for (let i = 0; i < count; i++) data.set(matrices[i].rawData.subarray(0, 16), i * 16);
+        const flat = matrices instanceof Float32Array;
+        count = Math.min(count ?? Infinity, flat ? Math.floor(matrices.length / 16) : matrices.length);
+        const data = new Float32Array(count * INSTANCE_FLOATS);
+        for (let i = 0; i < count; i++) {
+            const o = i * INSTANCE_FLOATS;
+            data.set(flat ? matrices.subarray(i * 16, i * 16 + 16) : matrices[i].rawData.subarray(0, 16), o);
+            data[o + 16] = data[o + 17] = data[o + 18] = data[o + 19] = 1;
         }
         // A buffer of another size is another buffer; the old one is let go.
         if (count !== this._instanceCount) {
@@ -166,15 +190,120 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         }
         this._instanceData = data;
         this._instanceCount = count;
-        this._instancesDirty = true;
+        this._touch(0, count);
         this._updateBounds();
+    }
+
+    /** Instances `from` up to `to` changed, and are uploaded before the next frame. */
+    private _touch(from: number, to: number): void {
+        if (!this._instancesDirty) { this._instancesFrom = from; this._instancesTo = to; }
+        else { this._instancesFrom = Math.min(this._instancesFrom, from); this._instancesTo = Math.max(this._instancesTo, to); }
+        this._instancesDirty = true;
     }
 
     /** The matrix of one instance; as {@link setInstances}, for one. */
     public setInstanceMatrix(index: number, matrix: Matrix4 | Float32Array): void {
-        if (index < 0 || index >= this._instanceCount) return;
-        this._instanceData.set((matrix instanceof Float32Array ? matrix : matrix.rawData).subarray(0, 16), index * 16);
-        this._instancesDirty = true;
+        if (!(index >= 0 && index < this._instanceCount)) return;
+        this._instanceData.set((matrix instanceof Float32Array ? matrix : matrix.rawData).subarray(0, 16), index * INSTANCE_FLOATS);
+        this._touch(index, index + 1);
+    }
+
+    /**
+     * A colour for one instance, multiplied into the base colour of its materials; white
+     * leaves them as they are. {@link setInstances} makes every instance white again.
+     */
+    public setInstanceColor(index: number, r: number, g: number, b: number, a: number = 1): void {
+        if (!(index >= 0 && index < this._instanceCount)) return;
+        const o = index * INSTANCE_FLOATS, data = this._instanceData;
+        data[o + 16] = r; data[o + 17] = g; data[o + 18] = b;
+        // A hidden instance keeps its alpha as a number below zero.
+        a = Math.max(0, a);
+        data[o + 19] = data[o + 19] < 0 ? -1 - a : a;
+        this._useColors = true;
+        this._touch(index, index + 1);
+    }
+
+    /** Show or hide one instance. {@link setInstances} shows them all. */
+    public setInstanceVisible(index: number, visible: boolean): void {
+        if (!(index >= 0 && index < this._instanceCount)) return;
+        const at = index * INSTANCE_FLOATS + 19, data = this._instanceData;
+        if (data[at] >= 0 === visible) return;
+        data[at] = -1 - data[at];
+        this._touch(index, index + 1);
+    }
+
+    public isInstanceVisible(index: number): boolean {
+        return index >= 0 && index < this._instanceCount && this._instanceData[index * INSTANCE_FLOATS + 19] >= 0;
+    }
+
+    /**
+     * The instance a point of the drawn surface belongs to, or -1 when there is none:
+     * the way from a picked position (`pickInfo.worldPos` of a pick event of this object)
+     * to the instance under the pointer. Hidden instances are passed over.
+     * @param position in world space
+     */
+    public instanceAt(position: Vector3): number {
+        const mesh = this._mesh;
+        if (!mesh || !this._instanceCount || !this.transform) return -1;
+        const toObject = invertAffine(this.transform.worldMatrix.rawData);
+        const px = toObject[0] * position.x + toObject[4] * position.y + toObject[8] * position.z + toObject[12];
+        const py = toObject[1] * position.x + toObject[5] * position.y + toObject[9] * position.z + toObject[13];
+        const pz = toObject[2] * position.x + toObject[6] * position.y + toObject[10] * position.z + toObject[14];
+        const min = mesh.min, max = mesh.max, data = this._instanceData;
+        // What is drawn may be a little off the original surface, and so outside its box.
+        const slack = mesh.sphere[3] * 0.02;
+        const inside: number[] = [], local: number[] = [];
+        let nearest = -1, nearestDistance = Infinity;
+        for (let i = 0; i < this._instanceCount; i++) {
+            const o = i * INSTANCE_FLOATS;
+            if (data[o + 19] < 0) continue;
+            const inverse = invertAffine(data, o);
+            const x = inverse[0] * px + inverse[4] * py + inverse[8] * pz + inverse[12];
+            const y = inverse[1] * px + inverse[5] * py + inverse[9] * pz + inverse[13];
+            const z = inverse[2] * px + inverse[6] * py + inverse[10] * pz + inverse[14];
+            const dx = Math.max(min[0] - x, 0, x - max[0]), dy = Math.max(min[1] - y, 0, y - max[1]), dz = Math.max(min[2] - z, 0, z - max[2]);
+            // Told apart in the space of the object: by how far the instance stretches.
+            const stretch = Math.cbrt(Math.abs(determinant(data, o))) || 1;
+            const distance = Math.hypot(dx, dy, dz) * stretch;
+            if (distance < nearestDistance) { nearestDistance = distance; nearest = i; }
+            if (dx <= slack && dy <= slack && dz <= slack) { inside.push(i); local.push(x, y, z, stretch); }
+        }
+        if (inside.length <= 1) return inside.length ? inside[0] : nearest;
+        // Several boxes hold the point: the instance whose surface is nearest to it.
+        let best = -1, bestDistance = Infinity;
+        for (let k = 0; k < inside.length; k++) {
+            const distance = this._surfaceDistance(local[k * 4], local[k * 4 + 1], local[k * 4 + 2]) * local[k * 4 + 3];
+            if (distance < bestDistance) { bestDistance = distance; best = inside[k]; }
+        }
+        return best;
+    }
+
+    /** The finest clusters that are there, for {@link _surfaceDistance}; and how many clusters that was read from. */
+    private _leaves: { clusters: Uint32Array, loaded: number } | null = null;
+
+    /** How far a point, in the space of the mesh, is from its finest surface that is there. */
+    private _surfaceDistance(x: number, y: number, z: number): number {
+        const mesh = this._mesh!, clusters = mesh.clusters, vertices = mesh.vertices, indices = mesh.indices;
+        const words = new Uint32Array(clusters.buffer, clusters.byteOffset, clusters.length);
+        if (!this._leaves || this._leaves.loaded !== mesh.loadedClusters) {
+            const list: number[] = [];
+            for (let c = 0; c < mesh.loadedClusters; c++) {
+                const error = clusters[c * CLUSTER_STRIDE + 12];
+                if (error === 0 || error < mesh.loadedError) list.push(c);
+            }
+            this._leaves = { clusters: Uint32Array.from(list), loaded: mesh.loadedClusters };
+        }
+        let best = Infinity;
+        for (const c of this._leaves.clusters) {
+            const o = c * CLUSTER_STRIDE;
+            if (Math.hypot(clusters[o] - x, clusters[o + 1] - y, clusters[o + 2] - z) - clusters[o + 3] >= best) continue;
+            const first = words[o + 14], count = (words[o + 15] & 0xffff) * 3;
+            for (let i = 0; i < count; i += 3) {
+                const d = pointToTriangle(x, y, z, vertices, indices[first + i] * CLUSTER_VERTEX_STRIDE, indices[first + i + 1] * CLUSTER_VERTEX_STRIDE, indices[first + i + 2] * CLUSTER_VERTEX_STRIDE);
+                if (d < best) best = d;
+            }
+        }
+        return best;
     }
 
     /**
@@ -191,7 +320,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const min = new Vector3(Infinity, Infinity, Infinity), max = new Vector3(-Infinity, -Infinity, -Infinity);
         const s = mesh.sphere, m = this._instanceData;
         for (let i = 0; i < this._instanceCount; i++) {
-            const o = i * 16;
+            const o = i * INSTANCE_FLOATS;
             const x = m[o] * s[0] + m[o + 4] * s[1] + m[o + 8] * s[2] + m[o + 12];
             const y = m[o + 1] * s[0] + m[o + 5] * s[1] + m[o + 9] * s[2] + m[o + 13];
             const z = m[o + 2] * s[0] + m[o + 6] * s[1] + m[o + 10] * s[2] + m[o + 14];
@@ -267,23 +396,36 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         if (!byCtx) ClusterRenderer._meshBuffers.set(mesh, byCtx = new Map());
         let buffers = byCtx.get(ctx);
         if (!buffers) {
+            // As large as the whole mesh, and filled as it arrives (see _upload).
             const vertices = new StorageGPUBuffer(Math.max(8, mesh.vertices.length));
             vertices.visibility = GPUShaderStage.VERTEX;
-            vertices.setFloat32Array('data', mesh.vertices);
-            vertices.apply(ctx);
+            (vertices as any)._boundCtx ||= ctx;
             const indices = new StorageGPUBuffer(Math.max(4, mesh.indices.length));
             indices.visibility = GPUShaderStage.VERTEX;
-            indices.setUint32Array('data', mesh.indices);
-            indices.apply(ctx);
+            (indices as any)._boundCtx ||= ctx;
             const clusters = ctx.device.createBuffer({ label: 'Cluster table', size: Math.max(CLUSTER_STRIDE * 4, mesh.clusters.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-            ctx.device.queue.writeBuffer(clusters, 0, mesh.clusters.buffer as ArrayBuffer, mesh.clusters.byteOffset, mesh.clusters.byteLength);
-            buffers = { vertices, indices, clusters, users: 0 };
+            buffers = { vertices, indices, clusters, users: 0, uploadedClusters: 0, uploadedIndices: 0, uploadedVertices: 0 };
             byCtx.set(ctx, buffers);
         }
         buffers.users++;
         this._meshBuffers = buffers;
         this._meshCtx = ctx;
         return buffers;
+    }
+
+    /** Send what the mesh has and its buffers have not. */
+    private _upload(ctx: Context3D, buffers: MeshBuffers): void {
+        const mesh = this._mesh!, queue = ctx.device.queue;
+        const send = (to: GPUBuffer, data: Float32Array | Uint32Array, from: number, until: number) => {
+            if (until > from) queue.writeBuffer(to, from * 4, data.buffer as ArrayBuffer, data.byteOffset + from * 4, (until - from) * 4);
+        };
+        // The clusters last: they name the indices, which name the vertices.
+        send(buffers.vertices.buffer, mesh.vertices, buffers.uploadedVertices * CLUSTER_VERTEX_STRIDE, mesh.loadedVertices * CLUSTER_VERTEX_STRIDE);
+        send(buffers.indices.buffer, mesh.indices, buffers.uploadedIndices, mesh.loadedIndices);
+        send(buffers.clusters, mesh.clusters, buffers.uploadedClusters * CLUSTER_STRIDE, mesh.loadedClusters * CLUSTER_STRIDE);
+        buffers.uploadedVertices = mesh.loadedVertices;
+        buffers.uploadedIndices = mesh.loadedIndices;
+        buffers.uploadedClusters = mesh.loadedClusters;
     }
 
     private _releaseMesh(): void {
@@ -310,26 +452,33 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
     /** Create what is missing and upload what changed. False when there is nothing to draw. */
     private _prepare(ctx: Context3D): boolean {
         const mesh = this._mesh;
-        if (!mesh || !this._instanceCount || !mesh.clusterCount) return false;
-        this._buffersOf(ctx);
+        if (!mesh || !this._instanceCount || !mesh.loadedClusters) return false;
+        const buffers = this._buffersOf(ctx);
+        if (buffers.uploadedClusters !== mesh.loadedClusters) this._upload(ctx, buffers);
         if (!this._instances) {
-            this._instances = new StorageGPUBuffer(this._instanceCount * 16);
+            this._instances = new StorageGPUBuffer(this._instanceCount * INSTANCE_FLOATS);
             this._instances.visibility = GPUShaderStage.VERTEX;
-            this._instancesDirty = true;
+            (this._instances as any)._boundCtx ||= ctx;
+            this._touch(0, this._instanceCount);
         }
         if (this._instancesDirty) {
             this._instancesDirty = false;
-            this._instances.setFloat32Array('data', this._instanceData);
-            this._instances.apply(ctx);
+            const data = this._instanceData, from = this._instancesFrom * INSTANCE_FLOATS, until = this._instancesTo * INSTANCE_FLOATS;
+            ctx.device.queue.writeBuffer(this._instances.buffer, from * 4, data.buffer as ArrayBuffer, data.byteOffset + from * 4, (until - from) * 4);
         }
         if (!this._draws) {
-            // Without the feature an indirect draw starts at instance 0: one region.
-            const regions = ctx.device.features.has('indirect-first-instance') ? this._regionCount : 1;
+            // Without the feature an indirect draw starts at instance 0: one region, and
+            // in it a stretch of a fixed length for each material.
+            const packed = ctx.device.features.has('indirect-first-instance') && !ClusterRenderer.noFirstInstance;
+            const regions = packed ? this._regionCount : 1;
             this._draws = new StorageGPUBuffer(this._maxDrawn * 4 * regions);
             this._draws.visibility = GPUShaderStage.VERTEX;
             (this._draws as any)._boundCtx ||= ctx;
             (this._draws as any)._regions = regions;
+            (this._draws as any)._packed = packed;
         }
+        this._slots = (this._draws as any)._packed ? 0 : Math.max(1, Math.floor(this._maxDrawn / mesh.materialCount));
+        this._found ??= ctx.device.createBuffer({ label: 'Clusters found', size: this._maxDrawn * 16, usage: GPUBufferUsage.STORAGE });
         return true;
     }
 
@@ -357,6 +506,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
                     { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
                     { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
                     { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+                    { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
                 ],
             });
             const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
@@ -364,11 +514,14 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
                 layout,
                 cull: device.createComputePipeline({ label: 'ClusterCull', layout: pipelineLayout, compute: { module, entryPoint: 'CsMain' } }),
                 finish: device.createComputePipeline({ label: 'ClusterCull finish', layout: pipelineLayout, compute: { module, entryPoint: 'CsFinish' } }),
+                sort: device.createComputePipeline({ label: 'ClusterCull sort', layout: pipelineLayout, compute: { module, entryPoint: 'CsSort' } }),
             };
         });
 
+        const materialCount = mesh.materialCount;
+        const argWords = ARGS_HEAD + 6 * materialCount;
         const slot = this._regions[region] ??= {
-            args: device.createBuffer({ label: 'Cluster draw arguments', size: ARGS_BYTES, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
+            args: device.createBuffer({ label: 'Cluster draw arguments', size: argWords * 4, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
             settings: device.createBuffer({ label: 'ClusterCull settings', size: SETTINGS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
             bindGroup: null,
         };
@@ -380,6 +533,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
                 { binding: 2, resource: { buffer: buffers.clusters } },
                 { binding: 3, resource: { buffer: this._draws!.buffer } },
                 { binding: 4, resource: { buffer: slot.args } },
+                { binding: 5, resource: { buffer: this._found! } },
             ],
         });
 
@@ -411,16 +565,15 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         f32[44] = Math.abs(projection[5]) * height * 0.5;
         f32[45] = Math.max(this.errorThreshold, 1e-4);
         f32[46] = projection[15] === 1 ? 1 : 0;
-        f32[47] = 0;
+        f32[47] = mesh.loadedError;
         f32.set(mesh.sphere, 48);
         f32.set(mesh.lodSphere, 52);
         const offset = region * this._maxDrawn;
-        u32[56] = this._instanceCount; u32[57] = mesh.clusterCount; u32[58] = this._maxDrawn; u32[59] = offset;
-        u32[60] = planeCount; u32[61] = world.index; u32[62] = 0; u32[63] = 0;
+        u32[56] = this._instanceCount; u32[57] = mesh.loadedClusters; u32[58] = this._maxDrawn; u32[59] = offset;
+        u32[60] = planeCount; u32[61] = world.index; u32[62] = materialCount; u32[63] = this._slots;
         device.queue.writeBuffer(slot.settings, 0, data);
-        const args = ClusterRenderer._args;
-        args[0] = mesh.maxTriangles * 3; args[1] = 0; args[2] = 0; args[3] = offset;
-        args[4] = 0; args[5] = 0; args[6] = 0; args[7] = 0;
+        const args = new Uint32Array(argWords);
+        for (let i = 0; i < materialCount; i++) args[ARGS_HEAD + i * 4] = mesh.maxTriangles * 3;
         device.queue.writeBuffer(slot.args, 0, args.buffer as ArrayBuffer);
 
         const gpu = ctx.gpuContext;
@@ -431,13 +584,14 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         pass.dispatchWorkgroups(Math.ceil(this._instanceCount / 64));
         pass.setPipeline(pipelines.finish);
         pass.dispatchWorkgroups(1);
+        pass.setPipeline(pipelines.sort);
+        pass.dispatchWorkgroups(Math.ceil(this._maxDrawn / 64));
         pass.end();
         gpu.endCommandEncoder(command);
         this._culledCameras.set(camera, region);
     }
 
     private static readonly _settings: ArrayBuffer = new ArrayBuffer(SETTINGS_BYTES);
-    private static readonly _args: Uint32Array = new Uint32Array(ARGS_BYTES / 4);
 
     /** The draw arguments for `camera` this frame; the view camera's for a camera that had no region. */
     private _argsFor(camera: Camera3D | null | undefined): GPUBuffer | null {
@@ -456,15 +610,15 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const args = region === undefined ? null : this._regions[region]?.args;
         if (!ctx || !args) return null;
         const device = ctx.device;
-        const read = device.createBuffer({ size: ARGS_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const read = device.createBuffer({ size: ARGS_HEAD * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         const command = device.createCommandEncoder();
-        command.copyBufferToBuffer(args, 0, read, 0, ARGS_BYTES);
+        command.copyBufferToBuffer(args, 0, read, 0, ARGS_HEAD * 4);
         device.queue.submit([command.finish()]);
         await read.mapAsync(GPUMapMode.READ);
         const words = new Uint32Array(read.getMappedRange().slice(0));
         read.unmap();
         read.destroy();
-        return { clusters: words[1], wanted: words[4], triangles: words[5] };
+        return { clusters: words[2], wanted: words[0], triangles: words[1] };
     }
 
     public nodeUpdate(view: View3D, passType: PassType, renderPassState: RendererPassState, clusterLightingBuffer?: ClusterLightingBuffer): void {
@@ -472,8 +626,13 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const ctx = view.engine3D.context3D;
         if (group !== undefined && this._prepare(ctx)) {
             const buffers = this._meshBuffers!;
-            const declarations = ClusterRenderer._declarations[group] ??= ClusterPull(group);
-            for (const material of this.materials) {
+            const materials = this.materials;
+            for (let index = 0; index < materials.length; index++) {
+                const material = materials[index];
+                const base = index * this._slots;
+                const declarations = ClusterRenderer._declarations[`${group}:${base}`] ??= ClusterPull(group, base);
+                // The colour of an instance arrives as the colour of its vertices.
+                if (this._useColors && !material.vertexColors) material.vertexColors = true;
                 const owner = ClusterRenderer._materialOwners.get(material);
                 if (owner !== this) {
                     if (owner && !owner.isDestroyed && owner.materials.includes(material) && !ClusterRenderer._warnedShared) {
@@ -498,7 +657,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         super.nodeUpdate(view, passType, renderPassState, clusterLightingBuffer);
     }
 
-    private static _declarations: { [group: number]: string } = {};
+    private static _declarations: { [key: string]: string } = {};
     private static _materialOwners: WeakMap<object, ClusterRenderer> = new WeakMap();
     private static _warnedShared: boolean = false;
 
@@ -507,7 +666,9 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const args = this._argsFor(camera);
         if (!args) return;
         const gpu = view.engine3D.context3D.gpuContext;
-        for (const material of this.materials) {
+        const materials = this.materials, count = Math.min(materials.length, this._mesh?.materialCount ?? 0);
+        for (let index = 0; index < count; index++) {
+            const material = materials[index];
             if (!material.castShadow && (passType === PassType.SHADOW || passType === PassType.POINT_SHADOW)) continue;
             const passes = material.getPass(passType);
             if (!passes) continue;
@@ -516,7 +677,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
                 if (!pass.pipeline || !pass.defineValue['USE_VERTEX_PULL']) continue;
                 gpu.bindGeometryBuffer(encoder, this._geometry);
                 gpu.bindPipeline(encoder, pass);
-                encoder.drawIndirect(args, 0);
+                encoder.drawIndirect(args, (ARGS_HEAD + index * 4) * 4);
                 gpu.drawCount++;
             }
         }
@@ -542,8 +703,39 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         this._releaseMesh();
         this._instances?.destroy();
         this._draws?.destroy();
+        this._found?.destroy();
         this._instances = this._draws = null;
+        this._found = null;
         this._mesh = null;
         super.destroy(force);
     }
+}
+
+/** The determinant of the upper 3 x 3 of the matrix at `o`. */
+function determinant(m: ArrayLike<number>, o: number): number {
+    return m[o] * (m[o + 5] * m[o + 10] - m[o + 6] * m[o + 9]) + m[o + 1] * (m[o + 6] * m[o + 8] - m[o + 4] * m[o + 10]) + m[o + 2] * (m[o + 4] * m[o + 9] - m[o + 5] * m[o + 8]);
+}
+
+/** How far a point is from a triangle; `a`, `b` and `c` are where its corners start in `v`. */
+function pointToTriangle(px: number, py: number, pz: number, v: Float32Array, a: number, b: number, c: number): number {
+    const abx = v[b] - v[a], aby = v[b + 1] - v[a + 1], abz = v[b + 2] - v[a + 2];
+    const acx = v[c] - v[a], acy = v[c + 1] - v[a + 1], acz = v[c + 2] - v[a + 2];
+    const apx = px - v[a], apy = py - v[a + 1], apz = pz - v[a + 2];
+    // The nearest point as a + s * ab + t * ac, by the region of the triangle it falls in.
+    const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+    let s: number, t: number;
+    if (d1 <= 0 && d2 <= 0) { s = 0; t = 0; } else {
+        const bpx = px - v[b], bpy = py - v[b + 1], bpz = pz - v[b + 2];
+        const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+        const cpx = px - v[c], cpy = py - v[c + 1], cpz = pz - v[c + 2];
+        const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+        const vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+        if (d3 >= 0 && d4 <= d3) { s = 1; t = 0; }
+        else if (vc <= 0 && d1 >= 0 && d3 <= 0) { s = d1 / (d1 - d3 || 1); t = 0; }
+        else if (d6 >= 0 && d5 <= d6) { s = 0; t = 1; }
+        else if (vb <= 0 && d2 >= 0 && d6 <= 0) { s = 0; t = d2 / (d2 - d6 || 1); }
+        else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { t = (d4 - d3) / ((d4 - d3) + (d5 - d6) || 1); s = 1 - t; }
+        else { const sum = va + vb + vc || 1; s = vb / sum; t = vc / sum; }
+    }
+    return Math.hypot(apx - s * abx - t * acx, apy - s * aby - t * acy, apz - s * abz - t * acz);
 }

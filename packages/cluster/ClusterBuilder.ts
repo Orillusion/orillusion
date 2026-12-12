@@ -9,6 +9,13 @@ export interface ClusterBuildInput {
     /** Two floats per vertex; zero when missing. */
     uvs?: Float32Array;
     indices: Uint32Array | Uint16Array | number[];
+    /**
+     * The material of each triangle, as a number from 0 up; all 0 when missing. A cluster
+     * holds triangles of one material, and the renderer takes a material for each number.
+     */
+    materials?: ArrayLike<number>;
+    /** A name for each material, kept in {@link ClusterMesh.materialNames}. */
+    materialNames?: string[];
 }
 
 export interface ClusterBuildOptions {
@@ -28,6 +35,7 @@ export const CLUSTER_ERROR_NEVER = 1e30;
 interface Cluster {
     /** Vertex indices, three per triangle. */
     tris: Uint32Array;
+    material: number;
     cull: Float64Array;
     self: Float64Array;
     selfError: number;
@@ -56,7 +64,8 @@ export class ClusterBuilder {
         // -0 and 0 are one place.
         const P = new Float32Array(vertexCount * 3);
         for (let i = 0; i < P.length; i++) P[i] = input.positions[i] + 0;
-        const indices = this._validIndices(input.indices, vertexCount, P);
+        const valid = this._validIndices(input.indices, vertexCount, P, input.materials);
+        const indices = valid.indices, materials = valid.materials;
         const normals = input.normals && input.normals.length >= vertexCount * 3 ? input.normals : this._normals(P, indices);
         const uvs = input.uvs && input.uvs.length >= vertexCount * 2 ? input.uvs : null;
         const posOf = this._weld(P, vertexCount);
@@ -73,11 +82,11 @@ export class ClusterBuilder {
         }
 
         const all: Cluster[] = [];
-        const leaf = (tris: Uint32Array): Cluster => {
-            const cull = this._sphereOfTriangles(tris, P);
-            return { tris, cull, self: cull, selfError: 0, parent: null, parentError: CLUSTER_ERROR_NEVER };
+        const leaf = (part: { tris: Uint32Array, material: number }): Cluster => {
+            const cull = this._sphereOfTriangles(part.tris, P);
+            return { tris: part.tris, material: part.material, cull, self: cull, selfError: 0, parent: null, parentError: CLUSTER_ERROR_NEVER };
         };
-        let current: Cluster[] = this._clusterize(indices, posOf, vertexCount, maxTris).map(leaf);
+        let current: Cluster[] = this._clusterizeByMaterial(indices, materials, posOf, vertexCount, maxTris).map(leaf);
         all.push(...current);
 
         const posGroup = new Int32Array(vertexCount);
@@ -104,10 +113,17 @@ export class ClusterBuilder {
                 let count = 0;
                 for (const m of members) count += m.tris.length;
                 const merged = new Uint32Array(count);
+                // Told apart only where the group has more than one material.
+                const mixed = members.some(m => m.material !== members[0].material);
+                const mergedMaterials = mixed ? new Uint16Array(count / 3) : null;
                 count = 0;
-                for (const m of members) { merged.set(m.tris, count); count += m.tris.length; }
+                for (const m of members) {
+                    merged.set(m.tris, count);
+                    mergedMaterials?.fill(m.material, count / 3, (count + m.tris.length) / 3);
+                    count += m.tris.length;
+                }
                 const triangles = count / 3;
-                const result = this._simplify(merged, posOf, P, vertices, posGroup, Math.max(1, Math.ceil(triangles / 2)));
+                const result = this._simplify(merged, mergedMaterials, posOf, P, vertices, posGroup, Math.max(1, Math.ceil(triangles / 2)));
                 // Nothing to gain: the clusters wait for other neighbours in the next round.
                 if (!result || result.tris.length === 0 || result.tris.length > merged.length * 0.8) {
                     next.push(...members);
@@ -126,8 +142,9 @@ export class ClusterBuilder {
                 error = Math.hypot(error, result.error);
                 const sphere = this._sphereOfSpheres(spheres);
                 for (const m of members) { m.parent = sphere; m.parentError = error; }
-                for (const tris of this._clusterize(result.tris, posOf, vertexCount, maxTris)) {
-                    const cluster: Cluster = { tris, cull: this._sphereOfTriangles(tris, P), self: sphere, selfError: error, parent: null, parentError: CLUSTER_ERROR_NEVER };
+                for (const part of this._clusterizeByMaterial(result.tris, result.materials ?? members[0].material, posOf, vertexCount, maxTris)) {
+                    const tris = part.tris;
+                    const cluster: Cluster = { tris, material: part.material, cull: this._sphereOfTriangles(tris, P), self: sphere, selfError: error, parent: null, parentError: CLUSTER_ERROR_NEVER };
                     next.push(cluster);
                     all.push(cluster);
                 }
@@ -153,7 +170,7 @@ export class ClusterBuilder {
             f32[o + 12] = c.selfError;
             f32[o + 13] = c.parentError;
             u32[o + 14] = indexCount;
-            u32[o + 15] = c.tris.length / 3;
+            u32[o + 15] = (c.tris.length / 3) | (c.material << 16);
             mesh.indices.set(c.tris, indexCount);
             indexCount += c.tris.length;
         }
@@ -174,12 +191,19 @@ export class ClusterBuilder {
         const spheres: Float64Array[] = [Float64Array.from(mesh.sphere)];
         for (const c of all) spheres.push(c.cull, c.self, c.parent ?? c.self);
         mesh.lodSphere.set(this._sphereOfSpheres(spheres));
+        let materialCount = 1;
+        for (const c of all) if (c.material >= materialCount) materialCount = c.material + 1;
+        mesh.materialNames = Array.from({ length: materialCount }, (_, i) => input.materialNames?.[i] ?? '');
+        mesh.orderVertices();
+        mesh.setComplete();
         return mesh;
     }
 
     /** The triangles whose corners exist, are finite and are three different places. */
-    private static _validIndices(source: Uint32Array | Uint16Array | number[], vertexCount: number, P: Float32Array): Uint32Array {
+    private static _validIndices(source: Uint32Array | Uint16Array | number[], vertexCount: number, P: Float32Array,
+        materialOf?: ArrayLike<number>): { indices: Uint32Array, materials: Uint16Array | null } {
         const out = new Uint32Array(Math.floor(source.length / 3) * 3);
+        const materials = materialOf ? new Uint16Array(out.length / 3) : null;
         let n = 0;
         for (let i = 0; i + 2 < source.length; i += 3) {
             const a = source[i], b = source[i + 1], c = source[i + 2];
@@ -187,9 +211,35 @@ export class ClusterBuilder {
             let finite = true;
             for (const v of [a, b, c]) finite &&= isFinite(P[v * 3]) && isFinite(P[v * 3 + 1]) && isFinite(P[v * 3 + 2]);
             if (!finite) continue;
+            if (materials) materials[n / 3] = Math.max(0, Math.min(65535, Math.floor(materialOf![i / 3] ?? 0)));
             out[n++] = a; out[n++] = b; out[n++] = c;
         }
-        return out.subarray(0, n);
+        return { indices: out.subarray(0, n), materials: materials ? materials.subarray(0, n / 3) : null };
+    }
+
+    /** {@link _clusterize}, for each material apart: a cluster is drawn with one material. */
+    private static _clusterizeByMaterial(tris: Uint32Array, materials: Uint16Array | number | null, posOf: Uint32Array, vertexCount: number,
+        maxTris: number): { tris: Uint32Array, material: number }[] {
+        if (!(materials instanceof Uint16Array)) {
+            const material = materials ?? 0;
+            return this._clusterize(tris, posOf, vertexCount, maxTris).map(part => ({ tris: part, material }));
+        }
+        const counts = new Map<number, number>();
+        for (let t = 0; t < materials.length; t++) counts.set(materials[t], (counts.get(materials[t]) ?? 0) + 1);
+        const out: { tris: Uint32Array, material: number }[] = [];
+        for (const [material, count] of [...counts].sort((a, b) => a[0] - b[0])) {
+            let part = tris;
+            if (counts.size > 1) {
+                part = new Uint32Array(count * 3);
+                let n = 0;
+                for (let t = 0; t < materials.length; t++) {
+                    if (materials[t] !== material) continue;
+                    part[n++] = tris[t * 3]; part[n++] = tris[t * 3 + 1]; part[n++] = tris[t * 3 + 2];
+                }
+            }
+            for (const cluster of this._clusterize(part, posOf, vertexCount, maxTris)) out.push({ tris: cluster, material });
+        }
+        return out;
     }
 
     private static _normals(P: Float32Array, indices: Uint32Array): Float32Array {
@@ -485,11 +535,12 @@ export class ClusterBuilder {
     /**
      * Take triangles out of a group by moving one end of an edge onto the other, cheapest
      * first, until `target` triangles are left or nothing may move. Places on the outline
-     * of the group (`posGroup` −2) stay. Vertices are never made, only dropped.
+     * of the group (`posGroup` −2) stay. Vertices are never made, only dropped. A triangle
+     * keeps its material (`materials`, one per triangle, or null when all have the same).
      * @returns the triangles left and how far, at most, a place that moved is from the planes it lay on
      */
-    private static _simplify(tris: Uint32Array, posOf: Uint32Array, P: Float32Array, vertices: Float32Array,
-        posGroup: Int32Array, target: number): { tris: Uint32Array, error: number } | null {
+    private static _simplify(tris: Uint32Array, materials: Uint16Array | null, posOf: Uint32Array, P: Float32Array, vertices: Float32Array,
+        posGroup: Int32Array, target: number): { tris: Uint32Array, materials: Uint16Array | null, error: number } | null {
         const T = tris.length / 3;
         const localOf = new Map<number, number>();
         const place: number[] = [];
@@ -538,17 +589,9 @@ export class ClusterBuilder {
                 const d = -(nx * X[a] + ny * Y[a] + nz * Z[a]);
                 addPlane(a, nx, ny, nz, d, area); addPlane(b, nx, ny, nz, d, area); addPlane(c, nx, ny, nz, d, area);
             }
-            for (let e = 0; e < 3; e++) {
-                const p = lp[t * 3 + e], q = lp[t * 3 + (e + 1) % 3];
-                const key = p < q ? p * L + q : q * L + p;
-                // The half edge that used it, or -2 when more than one did.
-                edgeUse.set(key, edgeUse.has(key) ? -2 : t * 3 + e);
-            }
         }
-        // An edge with one triangle is the rim of the surface: a plane through it, square
-        // to the triangle, keeps the rim where it is.
-        for (const half of edgeUse.values()) {
-            if (half < 0) continue;
+        // A plane through an edge, square to its triangle, keeps the edge where it is.
+        const hold = (half: number) => {
             const t = (half / 3) | 0, e = half % 3;
             const p = lp[t * 3 + e], q = lp[t * 3 + (e + 1) % 3], r = lp[t * 3 + (e + 2) % 3];
             const ex = X[q] - X[p], ey = Y[q] - Y[p], ez = Z[q] - Z[p];
@@ -556,12 +599,29 @@ export class ClusterBuilder {
             const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
             let mx = ey * nz - ez * ny, my = ez * nx - ex * nz, mz = ex * ny - ey * nx;
             const m = Math.hypot(mx, my, mz);
-            if (!(m > 0)) continue;
+            if (!(m > 0)) return;
             mx /= m; my /= m; mz /= m;
             const w = (ex * ex + ey * ey + ez * ez) * 2;
             const d = -(mx * X[p] + my * Y[p] + mz * Z[p]);
             addPlane(p, mx, my, mz, d, w); addPlane(q, mx, my, mz, d, w);
+        };
+        for (let t = 0; t < T; t++) {
+            if (!alive[t]) continue;
+            for (let e = 0; e < 3; e++) {
+                const p = lp[t * 3 + e], q = lp[t * 3 + (e + 1) % 3];
+                const key = p < q ? p * L + q : q * L + p;
+                // The half edge that used it, or -2 when more than one did.
+                const other = edgeUse.get(key);
+                if (other === undefined) edgeUse.set(key, t * 3 + e);
+                else {
+                    // Where two materials meet, the line between them is held too.
+                    if (other >= 0 && materials && materials[(other / 3) | 0] !== materials[t]) { hold(other); hold(t * 3 + e); }
+                    edgeUse.set(key, -2);
+                }
+            }
         }
+        // An edge with one triangle is the rim of the surface.
+        for (const half of edgeUse.values()) if (half >= 0) hold(half);
         if (left <= target) return null;
 
         /** What moving `a` onto `b` costs: the summed quadrics of both at the place of `b`. */
@@ -695,11 +755,13 @@ export class ClusterBuilder {
         }
 
         const out = new Uint32Array(left * 3);
+        const outMaterials = materials ? new Uint16Array(left) : null;
         let n = 0;
         for (let t = 0; t < T; t++) {
             if (!alive[t]) continue;
+            if (outMaterials) outMaterials[n / 3] = materials![t];
             out[n++] = gv[t * 3]; out[n++] = gv[t * 3 + 1]; out[n++] = gv[t * 3 + 2];
         }
-        return { tris: out, error };
+        return { tris: out, materials: outMaterials, error };
     }
 }

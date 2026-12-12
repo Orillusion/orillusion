@@ -1,4 +1,4 @@
-import { GeometryBase, MeshRenderer, Object3D, VertexAttributeName } from '@orillusion/core';
+import { GeometryBase, Material, MeshRenderer, Object3D, VertexAttributeName } from '@orillusion/core';
 import { ClusterBuilder, ClusterBuildOptions } from './ClusterBuilder';
 import { ClusterMesh } from './ClusterMesh';
 
@@ -21,13 +21,34 @@ export function clusterMeshFromGeometry(geometry: GeometryBase, options?: Cluste
 
 /**
  * Build a {@link ClusterMesh} from everything the mesh renderers under `root` draw — a
- * loaded model, say — as one mesh in the space of `root`. Materials are not kept.
+ * loaded model, say — as one mesh in the space of `root`, for one material: those of the
+ * model are not kept. {@link clusterModelFromObject} keeps them.
  */
 export function clusterMeshFromObject(root: Object3D, options?: ClusterBuildOptions): ClusterMesh {
+    return collect(root, false, options).mesh;
+}
+
+/**
+ * Build a {@link ClusterMesh} from everything the mesh renderers under `root` draw, as
+ * one mesh in the space of `root`, together with the materials it is drawn with: a copy
+ * of each material of the model, in the order the mesh numbers them.
+ *
+ * ```ts
+ * const { mesh, materials } = clusterModelFromObject(await engine.res.loadGltf(url));
+ * renderer.clusterMesh = mesh;
+ * renderer.materials = materials;
+ * ```
+ */
+export function clusterModelFromObject(root: Object3D, options?: ClusterBuildOptions): { mesh: ClusterMesh, materials: Material[] } {
+    return collect(root, true, options);
+}
+
+function collect(root: Object3D, keepMaterials: boolean, options?: ClusterBuildOptions): { mesh: ClusterMesh, materials: Material[] } {
     const renderers = root.getComponents(MeshRenderer, [], true).filter(r => r.geometry);
     root.transform.updateWorldMatrix(true);
-    const toRoot = invert(root.transform.worldMatrix.rawData);
-    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+    const toRoot = invertAffine(root.transform.worldMatrix.rawData);
+    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [], triangleMaterials: number[] = [];
+    const sources: Material[] = [];
     let vertexCount = 0;
     for (const renderer of renderers) {
         const geometry = renderer.geometry;
@@ -56,16 +77,31 @@ export function clusterMeshFromObject(root: Object3D, options?: ClusterBuildOpti
             normals.push(nx / l, ny / l, nz / l);
             uvs.push(uv ? uv[i * 2] : 0, uv ? uv[i * 2 + 1] : 0);
         }
-        for (let i = 0; i + 2 < index.length; i += 3) {
-            // A mirroring transform turns the triangles over; turn them back.
-            if (mirrored) indices.push(vertexCount + index[i], vertexCount + index[i + 2], vertexCount + index[i + 1]);
-            else indices.push(vertexCount + index[i], vertexCount + index[i + 1], vertexCount + index[i + 2]);
-        }
+        // The parts of the geometry, each with the material the renderer draws it with.
+        const parts = geometry.subGeometries?.length ? geometry.subGeometries.map(sub => sub.lodLevels[0]) : [{ indexStart: 0, indexCount: index.length }];
+        parts.forEach((part, k) => {
+            const material = renderer.materials[k] ?? renderer.materials[0];
+            let slot = 0;
+            if (keepMaterials && material) {
+                slot = sources.indexOf(material);
+                if (slot < 0) slot = sources.push(material) - 1;
+            }
+            const end = Math.min(index.length, part.indexStart + part.indexCount);
+            for (let i = part.indexStart; i + 2 < end; i += 3) {
+                // A mirroring transform turns the triangles over; turn them back.
+                if (mirrored) indices.push(vertexCount + index[i], vertexCount + index[i + 2], vertexCount + index[i + 1]);
+                else indices.push(vertexCount + index[i], vertexCount + index[i + 1], vertexCount + index[i + 2]);
+                triangleMaterials.push(slot);
+            }
+        });
         vertexCount += count;
     }
-    return ClusterBuilder.build({
+    const mesh = ClusterBuilder.build({
         positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), indices: new Uint32Array(indices),
+        materials: triangleMaterials, materialNames: sources.map(material => material.name ?? ''),
     }, options);
+    // A material carries the buffers of the renderer that draws with it: copies, not the model's own.
+    return { mesh, materials: sources.map(material => material.clone()) };
 }
 
 function multiply(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array {
@@ -76,18 +112,22 @@ function multiply(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array {
     return out;
 }
 
-/** The inverse of an affine matrix (last row 0 0 0 1); the identity for one that has none. */
-function invert(m: ArrayLike<number>): Float64Array {
-    const c00 = m[5] * m[10] - m[6] * m[9], c01 = m[6] * m[8] - m[4] * m[10], c02 = m[4] * m[9] - m[5] * m[8];
-    const det = m[0] * c00 + m[1] * c01 + m[2] * c02;
+/**
+ * The inverse of the affine matrix (last row 0 0 0 1) that starts at `o` in `m`; the
+ * identity for one that has none.
+ * @internal
+ */
+export function invertAffine(m: ArrayLike<number>, o: number = 0): Float64Array {
+    const c00 = m[o + 5] * m[o + 10] - m[o + 6] * m[o + 9], c01 = m[o + 6] * m[o + 8] - m[o + 4] * m[o + 10], c02 = m[o + 4] * m[o + 9] - m[o + 5] * m[o + 8];
+    const det = m[o] * c00 + m[o + 1] * c01 + m[o + 2] * c02;
     const out = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     if (!det) return out;
     const d = 1 / det;
-    out[0] = c00 * d; out[1] = (m[2] * m[9] - m[1] * m[10]) * d; out[2] = (m[1] * m[6] - m[2] * m[5]) * d;
-    out[4] = c01 * d; out[5] = (m[0] * m[10] - m[2] * m[8]) * d; out[6] = (m[2] * m[4] - m[0] * m[6]) * d;
-    out[8] = c02 * d; out[9] = (m[1] * m[8] - m[0] * m[9]) * d; out[10] = (m[0] * m[5] - m[1] * m[4]) * d;
-    out[12] = -(out[0] * m[12] + out[4] * m[13] + out[8] * m[14]);
-    out[13] = -(out[1] * m[12] + out[5] * m[13] + out[9] * m[14]);
-    out[14] = -(out[2] * m[12] + out[6] * m[13] + out[10] * m[14]);
+    out[0] = c00 * d; out[1] = (m[o + 2] * m[o + 9] - m[o + 1] * m[o + 10]) * d; out[2] = (m[o + 1] * m[o + 6] - m[o + 2] * m[o + 5]) * d;
+    out[4] = c01 * d; out[5] = (m[o] * m[o + 10] - m[o + 2] * m[o + 8]) * d; out[6] = (m[o + 2] * m[o + 4] - m[o] * m[o + 6]) * d;
+    out[8] = c02 * d; out[9] = (m[o + 1] * m[o + 8] - m[o] * m[o + 9]) * d; out[10] = (m[o] * m[o + 5] - m[o + 1] * m[o + 4]) * d;
+    out[12] = -(out[0] * m[o + 12] + out[4] * m[o + 13] + out[8] * m[o + 14]);
+    out[13] = -(out[1] * m[o + 12] + out[5] * m[o + 13] + out[9] * m[o + 14]);
+    out[14] = -(out[2] * m[o + 12] + out[6] * m[o + 13] + out[10] * m[o + 14]);
     return out;
 }

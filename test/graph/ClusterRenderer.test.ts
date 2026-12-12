@@ -75,7 +75,7 @@ await test('whatever the distance, the picked clusters close the surface', async
 })
 
 await test('a mesh survives being written and read', async () => {
-    const back = ClusterMesh.parse(mesh.serialize());
+    const back = await ClusterMesh.parse(await mesh.serialize());
     expect(back.clusterCount).tobe(mesh.clusterCount);
     expect(back.indices.length).tobe(mesh.indices.length);
     expect(back.maxTriangles).tobe(mesh.maxTriangles);

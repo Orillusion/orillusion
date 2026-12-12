@@ -7,9 +7,11 @@
  * without area.
  *
  * @param group bind group the pass has free for the four buffers
+ * @param base where the entries of the pass's material start in the draws, on a device
+ * whose draws cannot start at an instance of their own; 0 elsewhere
  * @internal
  */
-export function ClusterPull(group: number): string {
+export function ClusterPull(group: number, base: number = 0): string {
     return /*wgsl*/ `
     struct ORI_ClusterDraw {
         instance: u32,
@@ -19,7 +21,11 @@ export function ClusterPull(group: number): string {
     };
     struct ORI_ClusterVertices { data: array<f32> };
     struct ORI_ClusterIndices { data: array<u32> };
-    struct ORI_ClusterInstances { data: array<mat4x4<f32>> };
+    struct ORI_ClusterInstance {
+        matrix: mat4x4<f32>,
+        color: vec4<f32>,
+    };
+    struct ORI_ClusterInstances { data: array<ORI_ClusterInstance> };
     struct ORI_ClusterDraws { data: array<ORI_ClusterDraw> };
     @group(${group}) @binding(auto)
     var<storage, read> clusterVertices: ORI_ClusterVertices;
@@ -31,13 +37,13 @@ export function ClusterPull(group: number): string {
     var<storage, read> clusterDraws: ORI_ClusterDraws;
 
     fn ORI_PullVertex(instance: u32, vertexIndex: u32) -> VertexAttributes {
-        let draw = clusterDraws.data[instance];
+        let draw = clusterDraws.data[instance + ${base}u];
         var corner = vertexIndex;
-        if (vertexIndex >= draw.triangles * 3u) {
+        if (vertexIndex >= (draw.triangles & 0xffffu) * 3u) {
             corner = 0u;
         }
         let o = clusterIndices.data[draw.first + corner] * 8u;
-        let m = clusterInstances.data[draw.instance];
+        let m = clusterInstances.data[draw.instance].matrix;
         var v: VertexAttributes;
         // The renderer's model matrix; the instance's own is applied here.
         v.index = draw.model;
@@ -46,7 +52,7 @@ export function ClusterPull(group: number): string {
         v.normal = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * n);
         v.uv = vec2<f32>(clusterVertices.data[o + 6u], clusterVertices.data[o + 7u]);
         v.TEXCOORD_1 = v.uv;
-        v.color = vec4<f32>(1.0);
+        v.color = clusterInstances.data[draw.instance].color;
         v.TANGENT = vec4<f32>(1.0, 0.0, 0.0, 1.0);
         return v;
     }

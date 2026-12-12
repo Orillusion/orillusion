@@ -1,15 +1,27 @@
 #!/usr/bin/env node
-// Builds a cluster mesh from a binary glTF:  orillusion-cluster <model.glb> [out.oclm]
+// Builds a cluster mesh from a binary glTF:
+//
+//   orillusion-cluster <model.glb> [out.oclm] [--one-material] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]
 //
 // All triangle primitives of the file become one mesh, with the transforms of their
-// nodes applied. Materials are not kept. Compressed files (Draco, meshopt) and files
-// with external buffers are not read.
+// nodes applied. The mesh numbers the materials the primitives use, in the order of the
+// file, and keeps their names; the materials themselves are made by the application.
+// With --one-material the whole mesh is drawn with one. Compressed files (Draco,
+// meshopt) and files with external buffers are not read.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { ClusterBuilder } from '../dist/builder.es.js';
 
-const [input, output = input?.replace(/\.glb$/i, '') + '.oclm'] = process.argv.slice(2);
+const paths = [], flags = {};
+for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg === '--one-material') flags.oneMaterial = true;
+    else if (/^--(position|normal|uv)-bits$/.test(arg)) flags[arg.slice(2, -5) + 'Bits'] = Number(process.argv[++i]);
+    else if (arg.startsWith('--')) { console.error(`orillusion-cluster: unknown option ${arg}`); process.exit(1); }
+    else paths.push(arg);
+}
+const [input, output = input?.replace(/\.glb$/i, '') + '.oclm'] = paths;
 if (!input) {
-    console.error('usage: orillusion-cluster <model.glb> [out.oclm]');
+    console.error('usage: orillusion-cluster <model.glb> [out.oclm] [--one-material] [--position-bits 16] [--normal-bits 10] [--uv-bits 14]');
     process.exit(1);
 }
 
@@ -78,7 +90,9 @@ function local(node) {
     ]);
 }
 
-const positions = [], normals = [], uvs = [], indices = [];
+const positions = [], normals = [], uvs = [], indices = [], materials = [];
+// The number the mesh gives each material of the file; -1 stands for a primitive without one.
+const slots = new Map();
 let vertexCount = 0, skipped = 0;
 
 function add(node, parent) {
@@ -87,6 +101,9 @@ function add(node, parent) {
     for (const primitive of mesh?.primitives ?? []) {
         if ((primitive.mode ?? 4) !== 4 || primitive.attributes.POSITION === undefined) { skipped++; continue; }
         if (primitive.extensions?.KHR_draco_mesh_compression) fail('the file is compressed with KHR_draco_mesh_compression: decompress it first');
+        const source = primitive.material ?? -1;
+        if (!flags.oneMaterial && !slots.has(source)) slots.set(source, slots.size);
+        const slot = flags.oneMaterial ? 0 : slots.get(source);
         const p = read(primitive.attributes.POSITION), count = p.length / 3;
         const index = primitive.indices !== undefined ? read(primitive.indices) : Uint32Array.from({ length: count }, (_, i) => i);
         let n = primitive.attributes.NORMAL !== undefined ? read(primitive.attributes.NORMAL) : null;
@@ -122,6 +139,7 @@ function add(node, parent) {
             // A mirroring transform turns the triangles over; turn them back.
             if (mirrored) indices.push(vertexCount + index[i], vertexCount + index[i + 2], vertexCount + index[i + 1]);
             else indices.push(vertexCount + index[i], vertexCount + index[i + 1], vertexCount + index[i + 2]);
+            materials.push(slot);
         }
         vertexCount += count;
     }
@@ -136,9 +154,12 @@ if (!indices.length) fail('the file has no triangles');
 const start = performance.now();
 const mesh = ClusterBuilder.build({
     positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), indices: new Uint32Array(indices),
+    materials,
+    materialNames: [...slots.keys()].map(source => source < 0 ? '' : json.materials?.[source]?.name ?? `material ${source}`),
 }, { onProgress: (level, clusters) => process.stderr.write(`\rlevel ${level}: ${clusters} clusters   `) });
 process.stderr.write('\r');
-const data = new Uint8Array(mesh.serialize());
+const data = new Uint8Array(await mesh.serialize(flags));
 writeFileSync(output, data);
-console.log(`${output}: ${mesh.triangleCount} triangles, ${mesh.clusterCount} clusters in ${mesh.levels} levels, ${(data.byteLength / 1048576).toFixed(1)} MB, ${((performance.now() - start) / 1000).toFixed(1)} s`
+console.log(`${output}: ${mesh.triangleCount} triangles, ${mesh.clusterCount} clusters in ${mesh.levels} levels, ${(data.byteLength / 1048576).toFixed(2)} MB, ${((performance.now() - start) / 1000).toFixed(1)} s`
     + (skipped ? ` (${skipped} primitives that are not triangles were left out)` : ''));
+if (mesh.materialCount > 1) console.log('materials: ' + mesh.materialNames.map((name, i) => `${i} ${JSON.stringify(name)}`).join(', '));

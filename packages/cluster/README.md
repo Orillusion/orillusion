@@ -15,12 +15,20 @@ renderer.material = new LitMaterial();
 renderer.setInstances(matrices);      // Float32Array, 16 per instance, relative to the object
 ```
 
-Build once and keep the result: `mesh.serialize()` / `ClusterMesh.parse(bytes)` / `ClusterMesh.load(url)`, or from the command line for a binary glTF:
+Build once and keep the result as a file, from the command line for a binary glTF or with `await mesh.serialize()`:
 
 ```
 npx orillusion-cluster model.glb model.oclm
 ```
 
+```ts
+const mesh = await ClusterMesh.stream('model.oclm');   // resolves with the coarsest levels; the rest follows while it is drawn
+```
+
+A file is compressed (about 9 bytes for each triangle of the original, all levels included) and ordered from coarse to fine, so a model is on screen after its first few kilobytes.
+
+Models with several materials (`renderer.materials`, `clusterModelFromObject`), a colour and a switch for each instance (`setInstanceColor`, `setInstanceVisible`), and the instance under a picked point (`instanceAt`) are covered in the guide.
+
 The builder alone, without the engine (Node, a worker): `import { ClusterBuilder } from '@orillusion/cluster/builder'`.
 
-Rigid meshes with one opaque or alpha-tested material; the material belongs to one renderer. See the guide (`docs/guide/cluster-lod.md` in the repository) for the options and the limits.
+Rigid meshes with opaque or alpha-tested materials; a material belongs to one renderer. See the guide (`docs/guide/cluster-lod.md` in the repository) for the options and the limits.

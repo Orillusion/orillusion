@@ -1,0 +1,409 @@
+import { test, expect, end } from '../util'
+import { BitmapTexture2D, CameraUtil, Color, DirectLight, Engine3D, LitMaterial, Matrix4, MeshRenderer, Object3D, Scene3D, SphereGeometry, UnLitMaterial, Vector3, View3D } from '@orillusion/core';
+import { ClusterBuilder, ClusterMesh, ClusterRenderer, CLUSTER_STRIDE, clusterModelFromObject } from '@orillusion/cluster';
+import { Baseline, captureGrid, createVisualEngine, settle } from '../visual/VisualHarness';
+
+// What a cluster renderer does beyond drawing one mesh with one material: several
+// materials, a colour and a switch for each instance, the instance under a point, and
+// meshes that are drawn while their file is still arriving.
+
+/** A torus around the y axis; the half with x > 0 is material 0, the other material 1. */
+function torus(nu: number, nv: number, materialCount = 1) {
+    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [], materials: number[] = [];
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+        const u = (i % nu) / nu * Math.PI * 2 - Math.PI / 2, v = (j % nv) / nv * Math.PI * 2;
+        const r = 0.4 * (1 + 0.05 * Math.sin(u * 13) * Math.cos(v * 7));
+        positions.push((1 + r * Math.cos(v)) * Math.cos(u), r * Math.sin(v), (1 + r * Math.cos(v)) * Math.sin(u));
+        normals.push(Math.cos(v) * Math.cos(u), Math.sin(v), Math.cos(v) * Math.sin(u));
+        uvs.push(i / nu, j / nv);
+    }
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+        const a = i * (nv + 1) + j, b = a + nv + 1;
+        indices.push(a, a + 1, b, a + 1, b + 1, b);
+        const material = Math.floor(i / nu * materialCount);
+        materials.push(material, material);
+    }
+    return { positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), indices: new Uint32Array(indices), materials };
+}
+
+const plain = ClusterBuilder.build(torus(192, 96));
+const twoTone = ClusterBuilder.build({ ...torus(192, 96, 2), materialNames: ['east', 'west'] });
+
+/** Edges of the clusters drawn at an error allowed per distance that are not shared by exactly two triangles. */
+function openEdges(m: ClusterMesh, eye: number[], threshold: number, clusters = m.clusterCount, loadedError = 0): { open: number, triangles: number } {
+    const f = m.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
+    const ids = new Map<string, number>(), place = new Uint32Array(m.vertexCount);
+    for (let v = 0; v < m.vertexCount; v++) {
+        const key = `${m.vertices[v * 8]},${m.vertices[v * 8 + 1]},${m.vertices[v * 8 + 2]}`;
+        if (!ids.has(key)) ids.set(key, ids.size);
+        place[v] = ids.get(key)!;
+    }
+    const seen = (o: number, error: number) => error >= 1e29 ? Infinity
+        : error / Math.max(Math.hypot(f[o] - eye[0], f[o + 1] - eye[1], f[o + 2] - eye[2]) - f[o + 3], 0.01);
+    const edges = new Map<number, number>();
+    let triangles = 0;
+    for (let c = 0; c < clusters; c++) {
+        const o = c * CLUSTER_STRIDE;
+        const fine = f[o + 12] < loadedError || seen(o + 4, f[o + 12]) <= threshold;
+        if (!(fine && seen(o + 8, f[o + 13]) > threshold)) continue;
+        const count = u[o + 15] & 0xffff;
+        triangles += count;
+        for (let i = 0; i < count * 3; i += 3) for (let e = 0; e < 3; e++) {
+            const a = place[m.indices[u[o + 14] + i + e]], b = place[m.indices[u[o + 14] + i + (e + 1) % 3]];
+            const key = a < b ? a * 4194304 + b : b * 4194304 + a;
+            edges.set(key, (edges.get(key) ?? 0) + 1);
+        }
+    }
+    let open = 0;
+    for (const n of edges.values()) if (n !== 2) open++;
+    return { open, triangles };
+}
+
+/** The pages of a file: where each ends, and the error it leaves the mesh at. */
+function pagesOf(bytes: ArrayBuffer): { end: number, clusters: number, error: number }[] {
+    const head = new DataView(bytes), length = head.getUint32(8, true);
+    const header = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 12, length)));
+    let end = 12 + length, clusters = 0;
+    return header.pages.map((page: any) => ({ end: end += page.bytes, clusters: clusters += page.clusters, error: page.error }));
+}
+
+await test('a mesh of two materials keeps them apart, cluster by cluster, and stays closed', async () => {
+    expect(twoTone.materialCount).tobe(2);
+    expect(twoTone.materialNames[1]).tobe('west');
+    const f = twoTone.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
+    const count = [0, 0];
+    for (let c = 0; c < twoTone.clusterCount; c++) {
+        const o = c * CLUSTER_STRIDE, material = u[o + 15] >>> 16;
+        count[material]++;
+        // every triangle of a cluster of material 0 lies on the side x > 0
+        for (let i = 0; i < (u[o + 15] & 0xffff) * 3; i += 3) {
+            let x = 0;
+            for (let k = 0; k < 3; k++) x += twoTone.vertices[twoTone.indices[u[o + 14] + i + k] * 8];
+            if (material === 0 ? x < -1e-3 : x > 1e-3) throw new Error(`a triangle of material ${material} at x ${x / 3}`);
+        }
+    }
+    if (count[0] < 10 || count[1] < 10) throw new Error(`clusters per material: ${count}`);
+    for (const eye of [[1.5, 0.2, 0], [3, 1, 2], [10, 0, 0], [300, 0, 0]]) {
+        const cut = openEdges(twoTone, eye, 0.004);
+        if (cut.open) throw new Error(`${cut.open} open edges seen from ${eye}`);
+    }
+})
+
+let file: ArrayBuffer;
+
+await test('a file is a fraction of the arrays, and reads back as the same mesh within its rounding', async () => {
+    file = await plain.serialize();
+    const arrays = plain.vertices.byteLength + plain.indices.byteLength + plain.clusters.byteLength;
+    if (file.byteLength > arrays / 3) throw new Error(`${file.byteLength} bytes for ${arrays} of arrays`);
+    const back = await ClusterMesh.parse(file);
+    expect(back.complete).tobe(true);
+    expect(back.clusterCount).tobe(plain.clusterCount);
+    expect(back.vertexCount).tobe(plain.vertexCount);
+    for (let i = 0; i < plain.indices.length; i++) if (back.indices[i] !== plain.indices[i]) throw new Error(`index ${i} differs`);
+    let off = 0, turned = 0;
+    for (let v = 0; v < plain.vertexCount; v++) {
+        const o = v * 8;
+        for (let k = 0; k < 3; k++) off = Math.max(off, Math.abs(back.vertices[o + k] - plain.vertices[o + k]));
+        turned = Math.max(turned, Math.hypot(back.vertices[o + 3] - plain.vertices[o + 3], back.vertices[o + 4] - plain.vertices[o + 4], back.vertices[o + 5] - plain.vertices[o + 5]));
+    }
+    // 16 bits along a box three units long; 10 bits for a normal
+    if (off > 3 / 65535) throw new Error(`a position moved by ${off}`);
+    if (turned > 0.01) throw new Error(`a normal turned by ${turned}`);
+    const cut = openEdges(back, [1.5, 0.2, 0], 0.004);
+    if (cut.open) throw new Error(`${cut.open} open edges after reading back`);
+    const names = await ClusterMesh.parse(await twoTone.serialize());
+    expect(names.materialNames.join()).tobe('east,west');
+    let bad = '';
+    try { await ClusterMesh.parse(new Uint8Array(64).buffer); } catch (e) { bad = String(e); }
+    if (!bad.includes('not a cluster mesh')) throw new Error(`a file of zeros: ${bad}`);
+})
+
+await test('every leading part of a file that ends with a page is a closed surface of its own', async () => {
+    const back = await ClusterMesh.parse(file);
+    const pages = pagesOf(file);
+    if (pages.length < 3) throw new Error(`${pages.length} pages`);
+    if (pages[0].end > file.byteLength / 4) throw new Error(`the first page ends at ${pages[0].end} of ${file.byteLength}`);
+    let last = 0;
+    for (const page of pages) {
+        const cut = openEdges(back, [1.6, 0, 0], 0.002, page.clusters, page.error);
+        if (cut.open) throw new Error(`${cut.open} open edges with ${page.clusters} clusters`);
+        if (cut.triangles < last) throw new Error(`fewer triangles with more of the file: ${cut.triangles} after ${last}`);
+        last = cut.triangles;
+    }
+})
+
+const engine: Engine3D = await createVisualEngine({});
+const errors: string[] = [];
+(engine.context3D.device as any).addEventListener('uncapturederror', (e: any) => errors.push(String(e.error.message).slice(0, 400).replace(/[=?&;]/g, ' ')));
+const scene = new Scene3D();
+const camera = CameraUtil.createCamera3DObject(scene, 'camera');
+camera.perspective(50, 320 / 180, 0.1, 2000);
+camera.lookAt(new Vector3(0, 4, 0.01), new Vector3(0, 0, 0));
+const view = new View3D();
+view.scene = scene; view.camera = camera;
+const lightObject = new Object3D();
+lightObject.rotationX = 90;
+const light = lightObject.addComponent(DirectLight);
+light.intensity = 3;
+scene.addChild(lightObject);
+engine.startRenderView(view);
+
+const unlit = (r: number, g: number, b: number) => { const m = new UnLitMaterial(); m.baseColor = new Color(r, g, b, 1); return m; };
+const shot = async (cols = 16, rows = 9): Promise<Baseline> => { await settle(engine, 8); return captureGrid(engine, view, cols, rows); };
+const cell = (b: Baseline, x: number, y: number) => [0, 1, 2].map(c => b.grid[(y * b.cols + x) * 3 + c]);
+const noErrors = () => { if (errors.length) throw new Error(`${errors.length} GPU errors, first: ${errors[0]}`); };
+const isRed = (c: number[]) => c[0] > 0.2 && c[0] > c[1] * 3 && c[0] > c[2] * 3;
+const isGreen = (c: number[]) => c[1] > 0.2 && c[1] > c[0] * 3 && c[1] > c[2] * 3;
+/** Cells of columns [from, to) that `is` holds for. */
+const count = (b: Baseline, from: number, to: number, is: (c: number[]) => boolean) => { let n = 0; for (let y = 0; y < b.rows; y++) for (let x = from; x < to; x++) if (is(cell(b, x, y))) n++; return n; };
+const rows = (b: Baseline) => Array.from({ length: b.rows }, (_, y) => Array.from({ length: b.cols }, (_, x) => { const c = cell(b, x, y); return isRed(c) ? 'r' : isGreen(c) ? 'g' : '.'; }).join('')).join(' / ');
+
+/** Seen from above, x to the right: red right and green left, and neither on the other's side. */
+const redRightGreenLeft = (picture: Baseline) => {
+    const half = picture.cols / 2;
+    if (count(picture, half + 1, picture.cols, isRed) < 3 || count(picture, 0, half - 1, isGreen) < 3) throw new Error('expected red right and green left: ' + rows(picture));
+    if (count(picture, 0, half - 1, isRed) || count(picture, half + 1, picture.cols, isGreen)) throw new Error('a colour on the wrong side: ' + rows(picture));
+};
+
+await test('each material draws its own clusters', async () => {
+    const object = new Object3D();
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = twoTone;
+    renderer.materials = [unlit(1, 0, 0), unlit(0, 1, 0)];
+    scene.addChild(object);
+    const picture = await shot();
+    noErrors();
+    redRightGreenLeft(picture);
+    const stats = await renderer.readStats();
+    if (!stats || stats.clusters < 2) throw new Error(`stats ${JSON.stringify(stats)}`);
+    expect(stats.wanted).tobe(stats.clusters);
+    // from far away both materials are still there, a cluster or two each
+    camera.lookAt(new Vector3(0, 60, 0.01), new Vector3(0, 0, 0));
+    await settle(engine, 6);
+    const far = await renderer.readStats();
+    if (far.clusters < 2 || far.clusters > 8) throw new Error(`${far.clusters} clusters from far away`);
+    camera.lookAt(new Vector3(0, 4, 0.01), new Vector3(0, 0, 0));
+    // one material only: the other half is not drawn
+    renderer.materials = [unlit(1, 0, 0)];
+    const half = await shot();
+    noErrors();
+    if (count(half, 9, 16, isRed) < 3 || count(half, 0, 16, isGreen)) throw new Error('expected the red half alone: ' + rows(half));
+    object.destroy();
+    await settle(engine, 4);
+})
+
+await test('and does so where a draw cannot start at an instance of its own', async () => {
+    ClusterRenderer.noFirstInstance = true;
+    const object = new Object3D();
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = twoTone;
+    renderer.materials = [unlit(1, 0, 0), unlit(0, 1, 0)];
+    scene.addChild(object);
+    const picture = await shot();
+    ClusterRenderer.noFirstInstance = false;
+    noErrors();
+    redRightGreenLeft(picture);
+    // room for 12 clusters, 6 for each material
+    renderer.maxDrawnClusters = 12;
+    await settle(engine, 6);
+    const stats = await renderer.readStats();
+    noErrors();
+    expect(stats.clusters).tobe(12);
+    if (stats.wanted <= 12) throw new Error(`wanted ${stats.wanted}`);
+    object.destroy();
+    await settle(engine, 4);
+})
+
+await test('an instance has a colour of its own, and can be hidden', async () => {
+    const object = new Object3D();
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = plain;
+    renderer.material = unlit(1, 1, 1);
+    const left = new Matrix4().identity(), right = new Matrix4().identity();
+    left.rawData[12] = -1.6; right.rawData[12] = 1.6;
+    renderer.setInstances([right, left]);
+    scene.addChild(object);
+    camera.lookAt(new Vector3(0, 7, 0.01), new Vector3(0, 0, 0));
+    renderer.setInstanceColor(0, 1, 0, 0);
+    renderer.setInstanceColor(1, 0, 1, 0);
+    const picture = await shot();
+    noErrors();
+    redRightGreenLeft(picture);
+    renderer.setInstanceVisible(1, false);
+    expect(renderer.isInstanceVisible(1)).tobe(false);
+    const one = await shot();
+    noErrors();
+    if (count(one, 9, 16, isRed) < 3 || count(one, 0, 16, isGreen)) throw new Error('expected the red ring alone: ' + rows(one));
+    // a colour set while hidden shows when the instance does
+    renderer.setInstanceColor(1, 1, 0, 0);
+    renderer.setInstanceVisible(1, true);
+    const both = await shot();
+    noErrors();
+    if (count(both, 0, 7, isRed) < 3 || count(both, 9, 16, isRed) < 3) throw new Error('expected two red rings: ' + rows(both));
+    object.destroy();
+    await settle(engine, 4);
+})
+
+await test('the instance a point lies on is found, also where instances are linked', async () => {
+    const object = new Object3D();
+    object.x = 5; object.rotationY = 30; object.scaleX = object.scaleY = object.scaleZ = 2;
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = plain;
+    renderer.material = unlit(1, 1, 1);
+    // a row of rings, and a last one standing through the first like the link of a chain
+    const matrices: Matrix4[] = [];
+    for (let i = 0; i < 5; i++) { const m = new Matrix4().identity(); m.rawData[12] = i * 3; matrices.push(m); }
+    const link = new Matrix4().identity();
+    link.rawData.set([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 1, 0, 0, 1]);
+    matrices.push(link);
+    renderer.setInstances(matrices);
+    scene.addChild(object);
+    await settle(engine, 4);
+    const world = object.transform.worldMatrix;
+    /** A point of the mesh, as instance `i` puts it into the world. */
+    const pointOf = (i: number, vertex: number): Vector3 => {
+        let p = [plain.vertices[vertex * 8], plain.vertices[vertex * 8 + 1], plain.vertices[vertex * 8 + 2]];
+        for (const m of [matrices[i].rawData, world.rawData]) {
+            p = [0, 1, 2].map(k => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]);
+        }
+        return new Vector3(p[0], p[1], p[2]);
+    };
+    for (let i = 0; i < 6; i++) {
+        for (const vertex of [0, 777, 5000, 12345]) {
+            const found = renderer.instanceAt(pointOf(i, vertex));
+            if (found !== i) throw new Error(`vertex ${vertex} of instance ${i} was taken for instance ${found}`);
+        }
+    }
+    renderer.setInstanceVisible(2, false);
+    if (renderer.instanceAt(pointOf(2, 777)) === 2) throw new Error('a hidden instance was found');
+    object.destroy();
+    await settle(engine, 4);
+})
+
+await test('a mesh is drawn from its first page on, and finer as more of the file arrives', async () => {
+    const bytes = new Uint8Array(file), pages = pagesOf(file);
+    let feed: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { feed = controller; } });
+    // the header and the first page, in pieces that do not end where anything does
+    feed!.enqueue(bytes.slice(0, 7));
+    feed!.enqueue(bytes.slice(7, pages[0].end - 5));
+    const pending = ClusterMesh.fromStream(stream);
+    let arrived = false;
+    pending.then(() => arrived = true);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(arrived).tobe(false);
+    feed!.enqueue(bytes.slice(pages[0].end - 5, pages[0].end + 9));
+    const mesh = await pending;
+    expect(mesh.complete).tobe(false);
+    expect(mesh.loadedClusters).tobe(pages[0].clusters);
+    expect(mesh.clusterCount).tobe(plain.clusterCount);
+    if (!(mesh.progress > 0 && mesh.progress < 0.25)) throw new Error(`progress ${mesh.progress}`);
+
+    const object = new Object3D();
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = mesh;
+    renderer.material = unlit(1, 0, 0);
+    scene.addChild(object);
+    // close, and with next to no error allowed: the finest level is asked for
+    renderer.errorThreshold = 0.02;
+    camera.lookAt(new Vector3(0, 3, 0.01), new Vector3(0, 0, 0));
+    const coarse = await shot();
+    noErrors();
+    if (count(coarse, 0, 16, isRed) < 8) throw new Error('nothing drawn from the first page: ' + rows(coarse));
+    const first = await renderer.readStats();
+    if (!(first.triangles > 0 && first.triangles < plain.triangleCount / 4)) throw new Error(`${first.triangles} triangles from the first page`);
+
+    feed!.enqueue(bytes.slice(pages[0].end + 9, pages[1].end));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(mesh.loadedClusters).tobe(pages[1].clusters);
+    await settle(engine, 6);
+    const second = await renderer.readStats();
+    noErrors();
+    if (!(second.triangles > first.triangles)) throw new Error(`${second.triangles} triangles after ${first.triangles}`);
+
+    feed!.enqueue(bytes.slice(pages[1].end));
+    feed!.close();
+    await mesh.whenComplete;
+    expect(mesh.complete).tobe(true);
+    expect(mesh.loadedError).tobe(0);
+    const fine = await shot();
+    const all = await renderer.readStats();
+    noErrors();
+    if (!(all.triangles > second.triangles && all.triangles > plain.triangleCount / 4)) throw new Error(`${all.triangles} triangles in the end`);
+    // the same ring all along
+    if (Math.abs(count(fine, 0, 16, isRed) - count(coarse, 0, 16, isRed)) > 6) throw new Error(`the picture changed: ${rows(coarse)} // ${rows(fine)}`);
+    object.destroy();
+    await settle(engine, 4);
+})
+
+await test('a file that breaks off leaves a mesh that says so and draws what it has', async () => {
+    const bytes = new Uint8Array(file), pages = pagesOf(file);
+    const cut = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes.slice(0, pages[1].end + 100)); controller.close(); } });
+    const mesh = await ClusterMesh.fromStream(cut);
+    let failure = '';
+    try { await mesh.whenComplete; } catch (e) { failure = String(e); }
+    if (!failure.includes('cut short')) throw new Error(`whenComplete: ${failure || 'resolved'}`);
+    expect(mesh.complete).tobe(false);
+    expect(mesh.loadedClusters).tobe(pages[1].clusters);
+    const object = new Object3D();
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = mesh;
+    renderer.material = unlit(1, 0, 0);
+    scene.addChild(object);
+    const picture = await shot();
+    noErrors();
+    if (count(picture, 0, 16, isRed) < 8) throw new Error('nothing drawn: ' + rows(picture));
+    object.destroy();
+    await settle(engine, 4);
+})
+
+await test('a normal map shades the clusters, and a model keeps its materials', async () => {
+    // two spheres of a model, one material each
+    const model = new Object3D();
+    const add = (x: number, material: LitMaterial) => {
+        const child = new Object3D();
+        child.x = x;
+        const part = child.addComponent(MeshRenderer);
+        part.geometry = new SphereGeometry(1, 64, 48);
+        part.material = material;
+        model.addChild(child);
+    };
+    const lit = (r: number, g: number, b: number, name: string) => { const m = new LitMaterial(); m.baseColor = new Color(r, g, b, 1); m.metallic = 0; m.roughness = 0.9; m.name = name; return m; };
+    add(1.5, lit(1, 0.05, 0.05, 'red'));
+    add(-1.5, lit(0.05, 1, 0.05, 'green'));
+    scene.addChild(model);
+    await settle(engine, 4);
+    const built = clusterModelFromObject(model);
+    model.destroy();
+    expect(built.materials.length).tobe(2);
+    expect(built.mesh.materialNames.join()).tobe('red,green');
+
+    const object = new Object3D();
+    const renderer = object.addComponent(ClusterRenderer);
+    renderer.clusterMesh = built.mesh;
+    renderer.materials = built.materials;
+    scene.addChild(object);
+    camera.lookAt(new Vector3(0, 7, 0.01), new Vector3(0, 0, 0));
+    const flat = await shot(32, 18);
+    noErrors();
+    redRightGreenLeft(flat);
+
+    // a map that tips every normal far over to one side: the lit tops go dark
+    const canvas = new OffscreenCanvas(32, 32);
+    const g = canvas.getContext('2d')!;
+    g.fillStyle = 'rgb(250, 128, 140)';
+    g.fillRect(0, 0, 32, 32);
+    const texture = new BitmapTexture2D();
+    texture.source = await createImageBitmap(await canvas.convertToBlob());
+    for (const material of built.materials) (material as LitMaterial).normalMap = texture;
+    const tipped = await shot(32, 18);
+    noErrors();
+    let changed = 0;
+    for (let i = 0; i < flat.grid.length; i += 3) if (Math.abs(flat.grid[i] - tipped.grid[i]) + Math.abs(flat.grid[i + 1] - tipped.grid[i + 1]) > 0.08) changed++;
+    if (changed < 6) throw new Error(`the normal map changed ${changed} cells: ${rows(flat)} // ${rows(tipped)}`);
+    object.destroy();
+    await settle(engine, 4);
+    noErrors();
+})
+
+setTimeout(end, 500)
