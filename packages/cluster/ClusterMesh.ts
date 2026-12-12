@@ -6,7 +6,7 @@ export const CLUSTER_VERTEX_STRIDE = 8;
 export const CLUSTER_STRIDE = 16;
 
 const MAGIC = 0x4d4c434f; // "OCLM"
-const VERSION = 3;
+const VERSION = 4;
 
 /** How {@link ClusterMesh.serialize} writes a mesh. */
 export interface ClusterSerializeOptions {
@@ -18,17 +18,12 @@ export interface ClusterSerializeOptions {
     uvBits?: number;
     /** Triangles of the first page, the least a reader needs to draw the mesh. Default 4096. */
     firstPageTriangles?: number;
-    /** Triangles of the largest pages; each page until then holds twice the one before. Default 65536. */
+    /**
+     * Triangles of the other pages, about: each holds a piece of the surface at one level
+     * of detail, and is fetched when a camera comes close to that piece. Smaller pages
+     * fetch less that is not needed, in more requests. Default 8192.
+     */
     pageTriangles?: number;
-}
-
-interface PageInfo {
-    clusters: number;
-    indices: number;
-    vertices: number;
-    bytes: number;
-    /** The least replacement error among the clusters up to the end of this page. */
-    error: number;
 }
 
 interface FileHeader {
@@ -44,7 +39,41 @@ interface FileHeader {
     max: number[];
     materials: string[];
     quantization: ClusterQuantization;
-    pages: PageInfo[];
+    /** Pages, and the bytes of the list of them that follows the header. */
+    pages: number;
+    directory: number;
+}
+
+/** Where the pages of a file are, what each holds, and which are there. */
+interface PageTable {
+    count: number;
+    /** For page `p`, from `[p]` up to `[p + 1]`: its clusters, indices, vertices and bytes (from the start of the file). */
+    clusterStart: Uint32Array;
+    indexStart: Uint32Array;
+    vertexStart: Uint32Array;
+    byteStart: Float64Array;
+    /** The pages a page cannot be read or drawn without: `deps[depStart[p] .. depStart[p + 1]]`. */
+    depStart: Uint32Array;
+    deps: Uint32Array;
+    /** 0: not there, 1: asked for, 2: there. */
+    state: Uint8Array;
+}
+
+/** A page of a mesh: what {@link ClusterMesh.pageInfo} tells of it. */
+export interface ClusterPageInfo {
+    /** Its clusters: the first, and the one after the last. */
+    clusterStart: number;
+    clusterEnd: number;
+    indexStart: number;
+    indexEnd: number;
+    vertexStart: number;
+    vertexEnd: number;
+    /** Where it starts in the file, and its length there. */
+    byteStart: number;
+    bytes: number;
+    /** The pages that have to be there before it. */
+    needs: number[];
+    loaded: boolean;
 }
 
 /**
@@ -55,8 +84,10 @@ export type ClusterRangeReader = (from: number, to: number) => Promise<Uint8Arra
 
 /** Bytes asked for at first: enough for the header and the first page of most files. */
 const FIRST_REQUEST = 65536;
-/** Pages are asked for together until they come to this many bytes. */
+/** Pages that follow each other in the file are asked for together until they come to this many bytes. */
 const REQUEST_BYTES = 262144;
+/** Requests on their way at a time. */
+const REQUESTS = 4;
 
 /** A reader of the file at `url`, by requests for a range. */
 function rangesOf(url: string, init?: RequestInit): ClusterRangeReader {
@@ -118,10 +149,11 @@ class ByteSource {
  * {@link ClusterBuilder}, drawn by {@link ClusterRenderer}.
  *
  * Every level indexes the vertices of the original mesh; a coarser level uses fewer of
- * them. The clusters are ordered from the coarsest to the finest, and the vertices in the
- * order the clusters first use them, so any leading part of the three arrays is a mesh
- * of its own: the same surface with less detail. A file is read and drawn that way, a
- * page at a time ({@link ClusterMesh.stream}).
+ * them. A file holds the mesh in pages: the first has the coarsest levels of all of it,
+ * each other one a piece of the surface at one level. A page can be drawn once the pages
+ * with the coarser levels of its piece are there, so a mesh is drawn from its first page
+ * on, as a whole file arrives ({@link ClusterMesh.stream}) or piece by piece, where a
+ * camera comes close ({@link ClusterMesh.open}).
  *
  * A cluster holds:
  *
@@ -136,7 +168,8 @@ class ByteSource {
  * | 15 | number of triangles in the low 16 bits, material in the high 16 (u32) |
  *
  * It is drawn where its own error is small enough on screen and the error of its
- * replacement is not. Clusters are ordered by the error of their replacement, largest first.
+ * replacement is not. {@link ClusterBuilder} orders the clusters by the error of their
+ * replacement, largest first; a mesh read from a file has them page by page.
  */
 export class ClusterMesh {
     public vertices: Float32Array = new Float32Array(0);
@@ -160,31 +193,42 @@ export class ClusterMesh {
      */
     public materialNames: string[] = [''];
 
-    /** Clusters that are there to draw: all of them, or fewer while a file is still arriving. */
+    /** Clusters that are there to draw: all of them, or fewer of a mesh whose file is not all there. */
     public loadedClusters: number = 0;
     /** Indices that are there, of {@link indices}. */
     public loadedIndices: number = 0;
     /** Vertices that are there, of {@link vertices}. */
     public loadedVertices: number = 0;
+    /** Goes up whenever a page arrives: what is there to draw has changed. */
+    public version: number = 0;
     /**
-     * Clusters with an error below this are the finest that are there so far, and are
-     * drawn however close the camera is. Zero when the mesh is complete.
+     * Of a mesh read from a file, for each cluster: the page with the finer clusters it
+     * was made of, or -1 when it is of the finest level or they are in its own page.
+     * While that page is not there the cluster is the finest there is of its piece, and
+     * is drawn however close the camera is. Null for a mesh that was built.
      */
-    public loadedError: number = 0;
+    public sourcePage: Int32Array | null = null;
     /**
      * Settles when the whole mesh is there; rejects when the file it is read from breaks
      * off. The mesh keeps, and draws, what had arrived.
      */
     public whenComplete: Promise<void> = Promise.resolve();
     /**
-     * Whether the finer levels are fetched only when asked for ({@link ClusterMesh.open}):
-     * by a renderer that draws the mesh closer than what is there allows, or by {@link loadAll}.
+     * Whether pages are fetched only when asked for ({@link ClusterMesh.open}): by a
+     * renderer that draws a piece of the mesh closer than what is there allows, or by
+     * {@link requestPages}, {@link requestMore} and {@link loadAll}.
      */
     public onDemand: boolean = false;
-    /** Why the last request of a mesh that is fetched on demand failed; the next one tries again. */
+    /** Why the last request of a mesh that is fetched on demand failed; the pages are asked for again when they are next needed. */
     public loadError: Error | null = null;
+    /** Bytes of the file that were fetched or read so far. */
+    public loadedBytes: number = 0;
 
-    private _pages: { header: FileHeader, read: ClusterRangeReader, next: number, at: number, first: Uint8Array | null, done: () => void, requestBytes: number } | null = null;
+    private _table: PageTable | null = null;
+    private _quantization: ClusterQuantization | null = null;
+    /** Of a mesh that is fetched on demand: how to read its file, and the start of it as it came with the header. */
+    private _source: { read: ClusterRangeReader, first: Uint8Array | null, requestBytes: number, done: () => void } | null = null;
+    private _wanted: Set<number> = new Set();
     private _loading: Promise<void> | null = null;
 
     public get clusterCount(): number {
@@ -215,12 +259,62 @@ export class ClusterMesh {
         return this.indices.length ? this.loadedIndices / this.indices.length : 1;
     }
 
+    /** Pages of the file the mesh is read from; 0 for a mesh that was built. */
+    public get pageCount(): number {
+        return this._table?.count ?? 0;
+    }
+
+    /** Pages that are there. */
+    public get loadedPages(): number {
+        let n = 0;
+        if (this._table) for (let p = 0; p < this._table.count; p++) if (this._table.state[p] === 2) n++;
+        return n;
+    }
+
+    public isPageLoaded(page: number): boolean {
+        return this._table?.state[page] === 2;
+    }
+
+    /** What page `page` holds. */
+    public pageInfo(page: number): ClusterPageInfo | null {
+        const t = this._table;
+        if (!t || !(page >= 0 && page < t.count)) return null;
+        return {
+            clusterStart: t.clusterStart[page], clusterEnd: t.clusterStart[page + 1], indexStart: t.indexStart[page], indexEnd: t.indexStart[page + 1],
+            vertexStart: t.vertexStart[page], vertexEnd: t.vertexStart[page + 1], byteStart: t.byteStart[page], bytes: t.byteStart[page + 1] - t.byteStart[page],
+            needs: Array.from(t.deps.subarray(t.depStart[page], t.depStart[page + 1])), loaded: t.state[page] === 2,
+        };
+    }
+
+    /** The page a cluster is in; 0 for a mesh that was built. */
+    public pageOfCluster(cluster: number): number {
+        const t = this._table;
+        if (!t) return 0;
+        let lo = 0, hi = t.count - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (t.clusterStart[mid] <= cluster) lo = mid; else hi = mid - 1;
+        }
+        return lo;
+    }
+
+    /**
+     * Whether a cluster is there, and is the finest of its piece that is: it has no finer
+     * clusters, or their page has not arrived.
+     */
+    public isFinestLoaded(cluster: number): boolean {
+        if (!this._table) return this.clusters[cluster * CLUSTER_STRIDE + 12] === 0;
+        if (this._table.state[this.pageOfCluster(cluster)] !== 2) return false;
+        const source = this.sourcePage![cluster];
+        return source < 0 ? this.clusters[cluster * CLUSTER_STRIDE + 12] === 0 : this._table.state[source] !== 2;
+    }
+
     /** @internal What was put into the arrays is all there is. */
     public setComplete(): void {
         this.loadedClusters = this.clusterCount;
         this.loadedIndices = this.indices.length;
         this.loadedVertices = this.vertexCount;
-        this.loadedError = 0;
+        this.version++;
     }
 
     /**
@@ -297,17 +391,44 @@ export class ClusterMesh {
 
     /**
      * The mesh as one block of bytes, to store as a file; read it back with
-     * {@link ClusterMesh.parse}, {@link ClusterMesh.load} or {@link ClusterMesh.stream}.
+     * {@link ClusterMesh.parse}, {@link ClusterMesh.load}, {@link ClusterMesh.stream} or
+     * {@link ClusterMesh.open}.
      *
      * Positions, normals and texture coordinates are rounded (see the options), and the
-     * result is compressed: a server need not compress it again.
+     * result is compressed: a server need not compress it again. The mesh itself is left
+     * as it is.
      */
     public async serialize(options: ClusterSerializeOptions = {}): Promise<ArrayBuffer> {
         if (!this.complete) throw new Error('ClusterMesh.serialize: the mesh is not complete yet');
-        this.orderVertices();
         const clamp = (value: number | undefined, fallback: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(value ?? fallback)));
         const positionBits = clamp(options.positionBits, 16, 8, 24), normalBits = clamp(options.normalBits, 10, 6, 16), uvBits = clamp(options.uvBits, 14, 8, 16);
-        const vertices = this.vertices, vertexCount = this.vertexCount;
+        const layout = this._layout(Math.max(1, Math.floor(options.firstPageTriangles ?? 4096)), Math.max(1, Math.floor(options.pageTriangles ?? 8192)));
+        const clusterCount = this.clusterCount, pageCount = layout.pageEnd.length;
+
+        // The clusters page by page, and the vertices in the order they then first use them:
+        // those a page is the first to use are its own, and follow those of the pages before.
+        const oldWords = new Uint32Array(this.clusters.buffer, this.clusters.byteOffset, this.clusters.length);
+        const words = new Uint32Array(oldWords.length), indices = new Uint32Array(this.indices.length);
+        const place = new Int32Array(this.vertexCount).fill(-1);
+        const vertexEnd: number[] = [], indexEnd: number[] = [];
+        let at = 0, vertexCount = 0;
+        for (let c = 0, page = 0; c < clusterCount; c++) {
+            const from = layout.order[c] * CLUSTER_STRIDE, o = c * CLUSTER_STRIDE;
+            words.set(oldWords.subarray(from, from + CLUSTER_STRIDE), o);
+            const first = oldWords[from + 14], count = (oldWords[from + 15] & 0xffff) * 3;
+            words[o + 14] = at;
+            for (let i = 0; i < count; i++) {
+                const v = this.indices[first + i];
+                if (place[v] < 0) place[v] = vertexCount++;
+                indices[at++] = place[v];
+            }
+            while (page < pageCount && c + 1 === layout.pageEnd[page]) { vertexEnd.push(vertexCount); indexEnd.push(at); page++; }
+        }
+        const vertices = new Float32Array(vertexCount * CLUSTER_VERTEX_STRIDE);
+        for (let v = 0; v < place.length; v++) {
+            if (place[v] >= 0) vertices.set(this.vertices.subarray(v * CLUSTER_VERTEX_STRIDE, (v + 1) * CLUSTER_VERTEX_STRIDE), place[v] * CLUSTER_VERTEX_STRIDE);
+        }
+
         const lo = [Infinity, Infinity, Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
         for (let v = 0; v < vertexCount; v++) {
             const o = v * CLUSTER_VERTEX_STRIDE;
@@ -327,34 +448,39 @@ export class ClusterMesh {
             uvStep: [3, 4].map(k => hi[k] > lo[k] ? (hi[k] - lo[k]) / (2 ** uvBits - 1) : 1),
         };
 
-        const words = new Uint32Array(this.clusters.buffer, this.clusters.byteOffset, this.clusters.length);
-        const clusterCount = this.clusterCount;
-        const largest = Math.max(1, Math.floor(options.pageTriangles ?? 65536));
-        let target = Math.min(largest, Math.max(1, Math.floor(options.firstPageTriangles ?? 4096)));
-        const pages: PageInfo[] = [], blobs: Uint8Array[] = [];
-        let clusterStart = 0, vertexStart = 0, top = -1, triangles = 0, indexCount = 0;
-        for (let c = 0; c < clusterCount; c++) {
-            const o = c * CLUSTER_STRIDE, count = (words[o + 15] & 0xffff) * 3;
-            for (let i = 0; i < count; i++) if (this.indices[words[o + 14] + i] > top) top = this.indices[words[o + 14] + i];
-            triangles += count / 3;
-            indexCount += count;
-            // A page ends where the replacement error steps down: clusters that share a
-            // replacement are drawn together or not at all, so they arrive together.
-            const last = c === clusterCount - 1;
-            if (!last && (triangles < target || !(this.clusters[o + CLUSTER_STRIDE + 13] < this.clusters[o + 13]))) continue;
-            const raw = encodeClusterPage(words, this.indices, vertices, CLUSTER_STRIDE, clusterStart, c + 1, vertexStart, top + 1, quantization);
-            const packed = await deflate(raw);
-            blobs.push(packed);
-            pages.push({ clusters: c + 1 - clusterStart, indices: indexCount, vertices: top + 1 - vertexStart, bytes: packed.length, error: last ? 0 : this.clusters[o + 13] });
-            clusterStart = c + 1; vertexStart = top + 1; triangles = 0; indexCount = 0;
-            target = Math.min(largest, target * 2);
+        const blobs: Uint8Array[] = [], directory: number[] = [];
+        const owner = new Uint32Array(vertexCount);
+        for (let p = 0; p < pageCount; p++) {
+            const clusterStart = p ? layout.pageEnd[p - 1] : 0, clusterEnd = layout.pageEnd[p];
+            const vertexStart = p ? vertexEnd[p - 1] : 0, indexStart = p ? indexEnd[p - 1] : 0;
+            owner.fill(p, vertexStart, vertexEnd[p]);
+            // What the page cannot do without: the pages with what replaces its clusters,
+            // and those with vertices it uses.
+            const needs = new Set<number>(layout.needs[p]);
+            for (let i = indexStart; i < indexEnd[p]; i++) if (indices[i] < vertexStart) needs.add(owner[indices[i]]);
+            const sources: number[] = [];
+            for (let c = clusterStart; c < clusterEnd; c++) varint(sources, layout.source[c] > p ? layout.source[c] - p : 0);
+            const packed = encodeClusterPage(words, indices, vertices, CLUSTER_STRIDE, clusterStart, clusterEnd, vertexStart, vertexEnd[p], quantization);
+            const raw = new Uint8Array(4 + sources.length + packed.length);
+            new DataView(raw.buffer).setUint32(0, sources.length, true);
+            raw.set(sources, 4);
+            raw.set(packed, 4 + sources.length);
+            const blob = await deflate(raw);
+            blobs.push(blob);
+            varint(directory, clusterEnd - clusterStart);
+            varint(directory, (indexEnd[p] - indexStart) / 3);
+            varint(directory, vertexEnd[p] - vertexStart);
+            varint(directory, blob.length);
+            varint(directory, needs.size);
+            for (const need of [...needs].sort((a, b) => b - a)) varint(directory, p - need);
         }
+        const list = await deflate(Uint8Array.from(directory));
 
         const header: FileHeader = {
-            vertices: vertexCount, indices: this.indices.length, clusters: clusterCount,
+            vertices: vertexCount, indices: at, clusters: clusterCount,
             maxTriangles: this.maxTriangles, triangles: this.triangleCount, levels: this.levels,
             sphere: Array.from(this.sphere), lodSphere: Array.from(this.lodSphere), min: Array.from(this.min), max: Array.from(this.max),
-            materials: this.materialNames, quantization, pages,
+            materials: this.materialNames, quantization, pages: pageCount, directory: list.length,
         };
         let json = new TextEncoder().encode(JSON.stringify(header));
         if (json.length % 4) {
@@ -362,15 +488,126 @@ export class ClusterMesh {
             padded.set(json);
             json = padded;
         }
-        let bytes = 12 + json.length;
+        let bytes = 12 + json.length + list.length;
         for (const blob of blobs) bytes += blob.length;
         const out = new Uint8Array(bytes);
         const head = new DataView(out.buffer);
         head.setUint32(0, MAGIC, true); head.setUint32(4, VERSION, true); head.setUint32(8, json.length, true);
         out.set(json, 12);
-        let at = 12 + json.length;
+        out.set(list, 12 + json.length);
+        at = 12 + json.length + list.length;
         for (const blob of blobs) { out.set(blob, at); at += blob.length; }
         return out.buffer;
+    }
+
+    /**
+     * How a file is cut into pages. Clusters that are replaced together (they share the
+     * sphere and the error of what replaces them) are a group, and stay together. The
+     * first page takes the coarsest groups; the others take groups of one depth below
+     * them that lie near each other.
+     * @returns the clusters in the order of the file; where each page ends in it; for each
+     * cluster, in that order, the page of the group it was made of, or -1; and for each
+     * page the pages with the clusters that replace its own
+     */
+    private _layout(firstTriangles: number, pageTriangles: number): { order: Uint32Array, pageEnd: number[], source: Int32Array, needs: number[][] } {
+        const n = this.clusterCount, f = this.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
+        const key = (sphere: number, error: number) => `${u[sphere]},${u[sphere + 1]},${u[sphere + 2]},${u[sphere + 3]},${u[error]}`;
+        // Group 0: the clusters nothing replaces.
+        const groupOf = new Map<string, number>([['', 0]]);
+        const group = new Int32Array(n), members: number[][] = [[]], triangles: number[] = [0];
+        for (let c = 0; c < n; c++) {
+            const o = c * CLUSTER_STRIDE, k = f[o + 13] >= 1e29 ? '' : key(o + 8, o + 13);
+            let g = groupOf.get(k);
+            if (g === undefined) {
+                g = members.length;
+                groupOf.set(k, g);
+                members.push([]);
+                triangles.push(0);
+            }
+            group[c] = g;
+            members[g].push(c);
+            triangles[g] += u[o + 15] & 0xffff;
+        }
+        // A cluster was made of the group that is replaced at its own sphere and error;
+        // that group cannot be drawn while the cluster is not there to take its place.
+        const madeOf = new Int32Array(n).fill(-1);
+        const needs: Set<number>[] = members.map(() => new Set());
+        for (let c = 0; c < n; c++) {
+            const o = c * CLUSTER_STRIDE, g = groupOf.get(key(o + 4, o + 12));
+            if (g === undefined || g === group[c] || g === 0) continue;
+            madeOf[c] = g;
+            needs[g].add(group[c]);
+        }
+        // How many groups lie between a group and one that needs none.
+        const depth = new Int32Array(members.length).fill(-1);
+        const depthOf = (g: number): number => {
+            if (depth[g] !== -1) return depth[g];
+            depth[g] = -2;
+            let d = 0;
+            for (const need of needs[g]) {
+                const above = depthOf(need);
+                // A mesh no builder made, with groups that need each other: one of them goes without.
+                if (above === -2) needs[g].delete(need); else d = Math.max(d, above + 1);
+            }
+            return depth[g] = d;
+        };
+        for (let g = 0; g < members.length; g++) depthOf(g);
+
+        const errorOf = (g: number) => g === 0 ? Infinity : f[members[g][0] * CLUSTER_STRIDE + 13];
+        const pageOf = new Int32Array(members.length).fill(-1);
+        const pages: number[][] = [[0]];
+        pageOf[0] = 0;
+        let held = triangles[0];
+        const rest = Array.from({ length: members.length - 1 }, (_, i) => i + 1).sort((a, b) => errorOf(b) - errorOf(a) || depth[a] - depth[b] || a - b);
+        for (const g of rest) {
+            let ready = held + triangles[g] <= firstTriangles;
+            for (const need of needs[g]) ready &&= pageOf[need] === 0;
+            if (!ready) break;
+            pageOf[g] = 0;
+            pages[0].push(g);
+            held += triangles[g];
+        }
+        // The others by depth, and at one depth along a curve that keeps neighbours together.
+        const spread = (v: number): number => {
+            v = (v | (v << 16)) & 0x030000ff; v = (v | (v << 8)) & 0x0300f00f;
+            v = (v | (v << 4)) & 0x030c30c3; v = (v | (v << 2)) & 0x09249249;
+            return v;
+        };
+        const cell = (v: number, k: number) => this.max[k] > this.min[k] ? Math.max(0, Math.min(1023, Math.floor((v - this.min[k]) / (this.max[k] - this.min[k]) * 1024))) : 0;
+        const code = new Float64Array(members.length);
+        for (let g = 1; g < members.length; g++) {
+            const o = members[g][0] * CLUSTER_STRIDE + 8;
+            code[g] = (spread(cell(f[o], 0)) | (spread(cell(f[o + 1], 1)) << 1) | (spread(cell(f[o + 2], 2)) << 2)) >>> 0;
+        }
+        const later = rest.filter(g => pageOf[g] < 0).sort((a, b) => depth[a] - depth[b] || code[a] - code[b] || a - b);
+        let last = -1;
+        held = 0;
+        for (const g of later) {
+            if (last < 0 || depth[g] !== depth[last] || held + triangles[g] > pageTriangles) {
+                pages.push([]);
+                held = 0;
+            }
+            pageOf[g] = pages.length - 1;
+            pages[pages.length - 1].push(g);
+            held += triangles[g];
+            last = g;
+        }
+
+        const order = new Uint32Array(n), source = new Int32Array(n), pageEnd: number[] = [], pageNeeds: number[][] = [];
+        let at = 0;
+        pages.forEach((groups, p) => {
+            const needed = new Set<number>();
+            for (const g of groups) {
+                for (const need of needs[g]) if (pageOf[need] !== p) needed.add(pageOf[need]);
+                for (const c of members[g]) {
+                    source[at] = madeOf[c] >= 0 && pageOf[madeOf[c]] !== p ? pageOf[madeOf[c]] : -1;
+                    order[at++] = c;
+                }
+            }
+            pageEnd.push(at);
+            pageNeeds.push([...needed]);
+        });
+        return { order, pageEnd, source, needs: pageNeeds };
     }
 
     /** Fetch a mesh written with {@link serialize}, all of it. */
@@ -394,44 +631,81 @@ export class ClusterMesh {
 
     /**
      * Open a mesh written with {@link serialize} and fetch of it what is needed: the
-     * coarsest levels now, and finer ones when a {@link ClusterRenderer} draws the mesh
-     * closer than what is there allows. A mesh nobody comes close to stays a small
-     * download. The server has to answer requests for a range (`Range: bytes=…`); from
-     * one that does not the whole file arrives with the first request.
-     *
-     * The levels arrive in order, each for the whole mesh: coming close to one part of a
-     * large model fetches that level for all of it.
+     * coarsest levels now, and of the finer ones the pieces a {@link ClusterRenderer}
+     * draws closer than what is there allows. A mesh nobody comes close to stays a small
+     * download, and of a large one only what the camera passes is fetched. The server has
+     * to answer requests for a range (`Range: bytes=…`); from one that does not the whole
+     * file arrives with the first request.
      * @param source the address of the file, or a function that reads a stretch of it
-     * @param options `init` for the requests; `requestBytes`, up to which pages are asked
-     * for together (262 144 by default)
+     * @param options `init` for the requests; `requestBytes`, up to which pages that
+     * follow each other in the file are asked for in one request (262 144 by default)
      */
     public static async open(source: string | ClusterRangeReader, options: { init?: RequestInit, requestBytes?: number } = {}): Promise<ClusterMesh> {
         const read = typeof source === 'string' ? rangesOf(source, options.init) : source;
         let bytes = await read(0, FIRST_REQUEST);
-        if (bytes.length < 12) throw new Error('ClusterMesh: not a cluster mesh');
-        const length = 12 + new DataView(bytes.buffer, bytes.byteOffset, 12).getUint32(8, true);
-        if (bytes.length < length) {
-            const rest = await read(bytes.length, length), joined = new Uint8Array(bytes.length + rest.length);
-            joined.set(bytes); joined.set(rest, bytes.length);
-            bytes = joined;
-        }
-        const { mesh, header } = ClusterMesh._begin(new DataView(bytes.buffer, bytes.byteOffset, 12), bytes.subarray(12, length));
+        const need = async (length: number) => {
+            if (bytes.length < length) {
+                const rest = await read(bytes.length, length), joined = new Uint8Array(bytes.length + rest.length);
+                joined.set(bytes); joined.set(rest, bytes.length);
+                bytes = joined;
+            }
+            if (bytes.length < length) throw new Error(bytes.length < 12 ? 'ClusterMesh: not a cluster mesh' : 'ClusterMesh: the data is cut short');
+        };
+        await need(12);
+        const listAt = 12 + new DataView(bytes.buffer, bytes.byteOffset, 12).getUint32(8, true);
+        if (new DataView(bytes.buffer, bytes.byteOffset, 12).getUint32(0, true) !== MAGIC) throw new Error('ClusterMesh: not a cluster mesh');
+        await need(listAt);
+        const { mesh, header } = ClusterMesh._begin(new DataView(bytes.buffer, bytes.byteOffset, 12), bytes.subarray(12, listAt));
+        await need(listAt + header.directory);
+        await mesh._setPages(header, bytes.subarray(listAt, listAt + header.directory), listAt + header.directory);
         mesh.onDemand = true;
+        mesh.loadedBytes = bytes.length;
         let done: () => void = () => { };
         mesh.whenComplete = new Promise<void>(resolve => done = resolve);
-        mesh._pages = { header, read, next: 0, at: length, first: bytes, done, requestBytes: options.requestBytes ?? REQUEST_BYTES };
-        await mesh._more(1);
+        mesh._source = { read, first: bytes, requestBytes: options.requestBytes ?? REQUEST_BYTES, done };
+        if (!mesh.pageCount) done();
+        mesh.requestPages([0]);
+        await mesh._loading;
+        if (mesh.loadError) throw mesh.loadError;
         return mesh;
     }
 
     /**
-     * Ask a mesh that is fetched on demand for its next finer levels; nothing when a
-     * request is on its way or all is there. A {@link ClusterRenderer} calls it.
+     * Ask a mesh that is fetched on demand for pages, and for those they need. Nothing
+     * for pages that are there or on their way. A {@link ClusterRenderer} calls it with
+     * the pages of what it wants to draw finer.
+     */
+    public requestPages(pages: ArrayLike<number>): void {
+        const t = this._table;
+        if (!t || !this._source) return;
+        const stack = Array.from(pages);
+        let asked = false;
+        while (stack.length) {
+            const p = stack.pop()!;
+            if (!(p >= 0 && p < t.count) || t.state[p]) continue;
+            t.state[p] = 1;
+            this._wanted.add(p);
+            asked = true;
+            for (let i = t.depStart[p]; i < t.depStart[p + 1]; i++) stack.push(t.deps[i]);
+        }
+        if (asked) this._pump();
+    }
+
+    /**
+     * Ask a mesh that is fetched on demand for the next pages of its file, whatever they
+     * hold: about a request's worth.
      * @returns whether there is, or now will be, more on its way
      */
     public requestMore(): boolean {
-        if (!this._pages || this.complete) return false;
-        this._loading ??= this._more(Infinity).then(() => { this.loadError = null; }, error => { this.loadError = error; }).then(() => { this._loading = null; });
+        const t = this._table;
+        if (!t || !this._source || this.complete) return false;
+        const pages: number[] = [];
+        for (let p = 0, bytes = 0; p < t.count && (!pages.length || bytes < this._source.requestBytes); p++) {
+            if (t.state[p]) continue;
+            pages.push(p);
+            bytes += t.byteStart[p + 1] - t.byteStart[p];
+        }
+        this.requestPages(pages);
         return true;
     }
 
@@ -443,23 +717,61 @@ export class ClusterMesh {
         }
     }
 
-    /** Fetch the next pages: at most `most` of them, and no more than a request's worth. */
-    private async _more(most: number): Promise<void> {
-        const state = this._pages!, pages = state.header.pages;
-        let until = state.next, bytes = 0;
-        while (until < pages.length && until - state.next < most && (until === state.next || bytes + pages[until].bytes <= state.requestBytes)) bytes += pages[until++].bytes;
-        const first = state.first;
-        state.first = null;
-        const data = first && first.length >= state.at + bytes ? first.subarray(state.at, state.at + bytes) : await state.read(state.at, state.at + bytes);
-        if (data.length < bytes) throw new Error('ClusterMesh: the data is cut short');
-        const source = new ByteSource(null, data);
-        for (; state.next < until; state.next++) {
-            await this._readPage(source, state.header, pages[state.next]);
-            state.at += pages[state.next].bytes;
+    /** Settles when the pages asked for so far are there, or their request failed ({@link loadError}). */
+    public async whenIdle(): Promise<void> {
+        while (this._loading) await this._loading;
+    }
+
+    private _pump(): void {
+        this._loading ??= this._fetchWanted().then(() => { this.loadError = null; }, error => { this.loadError = error; }).then(() => {
+            this._loading = null;
+            if (this._wanted.size) this._pump();
+        });
+    }
+
+    /** Fetch the pages that are asked for: those that follow each other in one request, a few requests at a time. */
+    private async _fetchWanted(): Promise<void> {
+        const t = this._table!, source = this._source!;
+        // With the pages they need, should a request before this one have failed for those.
+        const stack = Array.from(this._wanted);
+        this._wanted.clear();
+        const pages: number[] = [];
+        while (stack.length) {
+            const p = stack.pop()!;
+            pages.push(p);
+            for (let i = t.depStart[p]; i < t.depStart[p + 1]; i++) {
+                if (t.state[t.deps[i]]) continue;
+                t.state[t.deps[i]] = 1;
+                stack.push(t.deps[i]);
+            }
         }
-        if (state.next === pages.length) {
-            if (!this.complete) throw new Error('ClusterMesh: the file holds less than its header says');
-            state.done();
+        // In the order of the file: a page follows the pages it needs.
+        pages.sort((a, b) => a - b);
+        try {
+            const runs: { from: number, to: number }[] = [];
+            for (const p of pages) {
+                const last = runs[runs.length - 1];
+                if (last && last.to === p && t.byteStart[p + 1] - t.byteStart[last.from] <= source.requestBytes) last.to = p + 1;
+                else runs.push({ from: p, to: p + 1 });
+            }
+            for (let i = 0; i < runs.length; i += REQUESTS) {
+                const batch = runs.slice(i, i + REQUESTS);
+                const data = await Promise.all(batch.map(async run => {
+                    const from = t.byteStart[run.from], to = t.byteStart[run.to];
+                    if (source.first && to <= source.first.length) return source.first.subarray(from, to);
+                    const bytes = await source.read(from, to);
+                    if (bytes.length < to - from) throw new Error('ClusterMesh: the data is cut short');
+                    this.loadedBytes += to - from;
+                    return bytes;
+                }));
+                for (let k = 0; k < batch.length; k++) {
+                    const start = t.byteStart[batch[k].from];
+                    for (let p = batch[k].from; p < batch[k].to; p++) await this._readPage(p, data[k].subarray(t.byteStart[p] - start, t.byteStart[p + 1] - start));
+                }
+            }
+        } catch (error) {
+            for (const p of pages) if (t.state[p] === 1) t.state[p] = 0;
+            throw error;
         }
     }
 
@@ -475,6 +787,7 @@ export class ClusterMesh {
         return mesh;
     }
 
+    /** A file from its start to its end: the first page, and the others while the mesh is in use. */
     private static async _read(source: ByteSource): Promise<ClusterMesh> {
         let head: DataView;
         try {
@@ -484,11 +797,20 @@ export class ClusterMesh {
             throw new Error('ClusterMesh: not a cluster mesh');
         }
         if (head.getUint32(0, true) !== MAGIC) throw new Error('ClusterMesh: not a cluster mesh');
-        const { mesh, header } = ClusterMesh._begin(head, await source.read(head.getUint32(8, true)));
-        const pages = header.pages;
-        if (pages.length) await mesh._readPage(source, header, pages[0]);
+        const jsonBytes = head.getUint32(8, true);
+        const { mesh, header } = ClusterMesh._begin(head, await source.read(jsonBytes));
+        await mesh._setPages(header, await source.read(header.directory), 12 + jsonBytes + header.directory);
+        const t = mesh._table!;
+        mesh.loadedBytes = t.byteStart[0];
+        const page = async (p: number) => {
+            const bytes = await source.read(t.byteStart[p + 1] - t.byteStart[p]);
+            mesh.loadedBytes += bytes.length;
+            t.state[p] = 1;
+            await mesh._readPage(p, bytes);
+        };
+        if (t.count) await page(0);
         const rest = (async () => {
-            for (let p = 1; p < pages.length; p++) await mesh._readPage(source, header, pages[p]);
+            for (let p = 1; p < t.count; p++) await page(p);
             if (!mesh.complete) throw new Error('ClusterMesh: the file holds less than its header says');
         })();
         // Whoever waits for it hears of a failure; nobody has to.
@@ -503,45 +825,117 @@ export class ClusterMesh {
         const version = head.getUint32(4, true);
         if (version !== VERSION) throw new Error(`ClusterMesh: version ${version}, this build reads version ${VERSION}`);
         const header: FileHeader = JSON.parse(new TextDecoder().decode(json));
-        header.pages ??= [];
         const mesh = new ClusterMesh();
         mesh.vertices = new Float32Array(header.vertices * CLUSTER_VERTEX_STRIDE);
         mesh.indices = new Uint32Array(header.indices);
         mesh.clusters = new Float32Array(header.clusters * CLUSTER_STRIDE);
+        mesh.sourcePage = new Int32Array(header.clusters).fill(-1);
         mesh.maxTriangles = header.maxTriangles; mesh.triangleCount = header.triangles; mesh.levels = header.levels;
         mesh.sphere.set(header.sphere); mesh.lodSphere.set(header.lodSphere); mesh.min.set(header.min); mesh.max.set(header.max);
         mesh.materialNames = header.materials?.length ? header.materials : [''];
+        mesh._quantization = header.quantization;
         return { mesh, header };
     }
 
-    private async _readPage(source: ByteSource, header: FileHeader, page: PageInfo): Promise<void> {
-        const q = header.quantization;
-        const raw = await inflate(await source.read(page.bytes));
-        if (this.loadedClusters + page.clusters > this.clusterCount || this.loadedIndices + page.indices > this.indices.length
-            || this.loadedVertices + page.vertices > this.vertexCount) throw new Error('ClusterMesh: a page holds more than the header says');
+    /** The list of the pages of a file, as it follows the header; `at` is where the first page starts. */
+    private async _setPages(header: FileHeader, packed: Uint8Array, at: number): Promise<void> {
+        const list = await inflate(packed), count = header.pages;
+        let from = 0;
+        const next = (): number => {
+            let value = 0, scale = 1;
+            for (; ;) {
+                if (from >= list.length) throw new Error('ClusterMesh: the list of pages is cut short');
+                const b = list[from++];
+                value += (b & 127) * scale;
+                if (b < 128) return value;
+                scale *= 128;
+            }
+        };
+        const t: PageTable = {
+            count, clusterStart: new Uint32Array(count + 1), indexStart: new Uint32Array(count + 1), vertexStart: new Uint32Array(count + 1),
+            byteStart: new Float64Array(count + 1), depStart: new Uint32Array(count + 1), deps: new Uint32Array(0), state: new Uint8Array(count),
+        };
+        const deps: number[] = [];
+        t.byteStart[0] = at;
+        for (let p = 0; p < count; p++) {
+            t.clusterStart[p + 1] = t.clusterStart[p] + next();
+            t.indexStart[p + 1] = t.indexStart[p] + next() * 3;
+            t.vertexStart[p + 1] = t.vertexStart[p] + next();
+            t.byteStart[p + 1] = t.byteStart[p] + next();
+            for (let n = next(); n > 0; n--) {
+                const need = p - next();
+                if (!(need >= 0 && need < p)) throw new Error('ClusterMesh: a page needs one that does not come before it');
+                deps.push(need);
+            }
+            t.depStart[p + 1] = deps.length;
+        }
+        if (t.clusterStart[count] !== header.clusters || t.indexStart[count] !== header.indices || t.vertexStart[count] !== header.vertices) {
+            throw new Error('ClusterMesh: the pages do not hold what the header says');
+        }
+        t.deps = Uint32Array.from(deps);
+        this._table = t;
+    }
+
+    /** Unpack page `page` into the arrays. */
+    private async _readPage(page: number, packed: Uint8Array): Promise<void> {
+        const t = this._table!, q = this._quantization!;
+        if (t.state[page] === 2) return;
+        for (let i = t.depStart[page]; i < t.depStart[page + 1]; i++) {
+            if (t.state[t.deps[i]] !== 2) throw new Error('ClusterMesh: a page arrived before one it needs');
+        }
+        const raw = await inflate(packed);
+        if (raw.length < 4) throw new Error('ClusterMesh: a page is cut short');
+        const sourceBytes = new DataView(raw.buffer, raw.byteOffset, 4).getUint32(0, true);
+        if (raw.length < 4 + sourceBytes) throw new Error('ClusterMesh: a page is cut short');
+        const clusterStart = t.clusterStart[page], clusterCount = t.clusterStart[page + 1] - clusterStart;
+        const indexStart = t.indexStart[page], vertexStart = t.vertexStart[page];
         this._rounded ??= new Int32Array(this.vertexCount * 5);
-        const data = decodeClusterPage(raw, CLUSTER_STRIDE, page.clusters, page.indices, this.loadedVertices, page.vertices, q, this._rounded);
+        const data = decodeClusterPage(raw.subarray(4 + sourceBytes), CLUSTER_STRIDE, clusterCount, t.indexStart[page + 1] - indexStart,
+            vertexStart, t.vertexStart[page + 1] - vertexStart, q, this._rounded);
         // Rounding moved the corners by up to half a step on each axis.
         const slack = q.step * 0.87;
         const floats = new Float32Array(data.clusters.buffer);
-        let first = this.loadedIndices;
-        for (let c = 0; c < page.clusters; c++) {
+        let first = indexStart, at = 4;
+        for (let c = 0; c < clusterCount; c++) {
             const o = c * CLUSTER_STRIDE;
             floats[o + 3] += slack;
             data.clusters[o + 14] = first;
             first += (data.clusters[o + 15] & 0xffff) * 3;
+            // How many pages on the clusters it was made of are; 0 for none.
+            let ahead = 0, scale = 1;
+            for (; ;) {
+                if (at >= 4 + sourceBytes) throw new Error('ClusterMesh: a page is cut short');
+                const b = raw[at++];
+                ahead += (b & 127) * scale;
+                if (b < 128) break;
+                scale *= 128;
+            }
+            if (page + ahead >= t.count) throw new Error('ClusterMesh: a page names one that is not there');
+            this.sourcePage![clusterStart + c] = ahead ? page + ahead : -1;
         }
-        this.clusters.set(floats, this.loadedClusters * CLUSTER_STRIDE);
-        this.indices.set(data.indices, this.loadedIndices);
-        this.vertices.set(data.vertices, this.loadedVertices * CLUSTER_VERTEX_STRIDE);
+        this.clusters.set(floats, clusterStart * CLUSTER_STRIDE);
+        this.indices.set(data.indices, indexStart);
+        this.vertices.set(data.vertices, vertexStart * CLUSTER_VERTEX_STRIDE);
         // Last, and together: a renderer may look between two pages, never inside one.
-        this.loadedVertices += page.vertices;
-        this.loadedIndices += page.indices;
-        this.loadedClusters += page.clusters;
-        this.loadedError = this.complete ? 0 : page.error;
-        if (this.complete) this._rounded = null;
+        t.state[page] = 2;
+        this.loadedVertices += data.vertices.length / CLUSTER_VERTEX_STRIDE;
+        this.loadedIndices += data.indices.length;
+        this.loadedClusters += clusterCount;
+        this.version++;
+        if (this.complete) {
+            this._rounded = null;
+            this._source?.done();
+        }
     }
 
-    /** The vertices as whole numbers, as the file has them, while it is read: later pages are guessed from earlier ones. */
+    /** The vertices as whole numbers, as the file has them, while it is read: a page is guessed from those before it. */
     private _rounded: Int32Array | null = null;
+}
+
+function varint(out: number[], value: number): void {
+    while (value >= 128) {
+        out.push((value & 127) | 128);
+        value = Math.floor(value / 128);
+    }
+    out.push(value);
 }

@@ -10,8 +10,10 @@
  * instances as it has entries.
  *
  * The clusters are ordered by the error of their replacement, largest first, so an
- * instance far away only reads the start of the table. Of a mesh that is still arriving
- * only the start is there: its finest clusters so far are drawn whatever their error.
+ * instance far away only reads the start of the table. The table holds the clusters that
+ * are there. Of a mesh whose file is not all there, a cluster whose finer ones have not
+ * arrived names their page (`want`): it is drawn whatever its error, and where that
+ * error is too large the page is marked in `pages`, for the renderer to ask for.
  *
  * `args` holds, as 32-bit words: the clusters found (which may be more than the region
  * holds), the triangles found, the clusters drawn, the clusters drawn for want of finer ones
@@ -41,8 +43,7 @@ export function ClusterCull_cs(occlusion: boolean): string {
         // Where the error is measured from: xyz = position, w = near distance.
         lodCamera: vec4<f32>,
         // x = pixels a unit length covers at distance 1 (of an orthographic camera: anywhere),
-        // y = the error allowed, in pixels, z = 1 for an orthographic camera,
-        // w = the error below which a cluster is the finest there is so far
+        // y = the error allowed, in pixels, z = 1 for an orthographic camera
         lod: vec4<f32>,
         // Bounding sphere of the mesh.
         sphere: vec4<f32>,
@@ -73,6 +74,7 @@ export function ClusterCull_cs(occlusion: boolean): string {
     };
 
     const ALL = 0xffffffffu;
+    const NONE = 0xffffffffu;
 
     struct Instance {
         matrix: mat4x4<f32>,
@@ -88,6 +90,11 @@ export function ClusterCull_cs(occlusion: boolean): string {
         parentError: f32,
         first: u32,
         triangles: u32,
+        // The page with the finer clusters this one was made of, while it is not there; else NONE.
+        want: u32,
+        page: u32,
+        unused0: u32,
+        unused1: u32,
     };
 
     struct Draw {
@@ -104,6 +111,7 @@ export function ClusterCull_cs(occlusion: boolean): string {
     @group(0) @binding(3) var<storage, read_write> draws: array<Draw>;
     @group(0) @binding(4) var<storage, read_write> args: array<atomic<u32>>;
     @group(0) @binding(5) var<storage, read_write> found: array<Draw>;
+    @group(0) @binding(8) var<storage, read_write> pages: array<atomic<u32>>;
 
     fn outside(center: vec3<f32>, radius: f32) -> bool {
         for (var p = 0u; p < settings.planes; p = p + 1u) {
@@ -237,7 +245,8 @@ ${occlusion ? /*wgsl*/ `
         for (var c = 0u; c < lo; c = c + 1u) {
             let cluster = clusters[c];
             let own = (m * vec4<f32>(cluster.own.xyz, 1.0)).xyz;
-            if (cluster.ownError >= settings.lod.w && projected(own, cluster.own.w * scale, cluster.ownError * scale) > threshold) {
+            let coarse = projected(own, cluster.own.w * scale, cluster.ownError * scale) > threshold;
+            if (coarse && cluster.want == NONE) {
                 continue;
             }
             if (cluster.parentError < 1e29) {
@@ -251,8 +260,9 @@ ${occlusion ? /*wgsl*/ `
                 continue;
             }
             // Drawn for want of finer ones that have not arrived.
-            if (cluster.ownError < settings.lod.w && projected(own, cluster.own.w * scale, cluster.ownError * scale) > threshold) {
+            if (coarse) {
                 atomicAdd(&args[3], 1u);
+                atomicStore(&pages[cluster.want], 1u);
             }
             emit(i, cluster);
         }

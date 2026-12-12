@@ -35,42 +35,47 @@ const twoTone = ClusterBuilder.build({ ...torus(192, 96, 2), materialNames: ['ea
  * Edges of the clusters drawn at an error allowed per distance that leave the surface open:
  * not run along once in each direction by two triangles. An edge where the surface touches
  * itself, at a few triangles for the whole torus, has two triangles each way and is closed.
+ * Of a mesh whose file is not all there, what is there is drawn as a renderer does.
  */
-function openEdges(m: ClusterMesh, eye: number[], threshold: number, clusters = m.clusterCount, loadedError = 0): { open: number, triangles: number } {
+function openEdges(m: ClusterMesh, eye: number[], threshold: number): { open: number, triangles: number, waiting: number } {
     const f = m.clusters, u = new Uint32Array(f.buffer, f.byteOffset, f.length);
-    const ids = new Map<string, number>(), place = new Uint32Array(m.vertexCount);
-    for (let v = 0; v < m.vertexCount; v++) {
+    const ids = new Map<string, number>(), place = new Int32Array(m.vertexCount).fill(-1);
+    const placeOf = (v: number): number => {
+        if (place[v] >= 0) return place[v];
         const key = `${m.vertices[v * 8]},${m.vertices[v * 8 + 1]},${m.vertices[v * 8 + 2]}`;
         if (!ids.has(key)) ids.set(key, ids.size);
-        place[v] = ids.get(key)!;
-    }
+        return place[v] = ids.get(key)!;
+    };
     const seen = (o: number, error: number) => error >= 1e29 ? Infinity
         : error / Math.max(Math.hypot(f[o] - eye[0], f[o + 1] - eye[1], f[o + 2] - eye[2]) - f[o + 3], 0.01);
     const edges = new Map<number, number>();
-    let triangles = 0;
-    for (let c = 0; c < clusters; c++) {
+    let triangles = 0, waiting = 0;
+    for (let c = 0; c < m.clusterCount; c++) {
         const o = c * CLUSTER_STRIDE;
-        const fine = f[o + 12] < loadedError || seen(o + 4, f[o + 12]) <= threshold;
-        if (!(fine && seen(o + 8, f[o + 13]) > threshold)) continue;
+        if (m.pageCount && !m.isPageLoaded(m.pageOfCluster(c))) continue;
+        const fine = seen(o + 4, f[o + 12]) <= threshold;
+        if (!(fine || m.isFinestLoaded(c)) || !(seen(o + 8, f[o + 13]) > threshold)) continue;
+        if (!fine) waiting++;
         const count = u[o + 15] & 0xffff;
         triangles += count;
         for (let i = 0; i < count * 3; i += 3) for (let e = 0; e < 3; e++) {
-            const a = place[m.indices[u[o + 14] + i + e]], b = place[m.indices[u[o + 14] + i + (e + 1) % 3]];
+            const a = placeOf(m.indices[u[o + 14] + i + e]), b = placeOf(m.indices[u[o + 14] + i + (e + 1) % 3]);
             const key = a < b ? a * 4194304 + b : b * 4194304 + a;
             edges.set(key, (edges.get(key) ?? 0) + (a < b ? 1 : -1));
         }
     }
     let open = 0;
     for (const n of edges.values()) if (n !== 0) open++;
-    return { open, triangles };
+    return { open, triangles, waiting };
 }
 
-/** The pages of a file: where each ends, and the error it leaves the mesh at. */
-function pagesOf(bytes: ArrayBuffer): { end: number, clusters: number, error: number }[] {
-    const head = new DataView(bytes), length = head.getUint32(8, true);
-    const header = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 12, length)));
-    let end = 12 + length, clusters = 0;
-    return header.pages.map((page: any) => ({ end: end += page.bytes, clusters: clusters += page.clusters, error: page.error }));
+/** The pages of a file: where each ends, and the clusters up to there. */
+async function pagesOf(bytes: ArrayBuffer): Promise<{ end: number, clusters: number }[]> {
+    const mesh = await ClusterMesh.parse(bytes);
+    return Array.from({ length: mesh.pageCount }, (_, p) => {
+        const page = mesh.pageInfo(p)!;
+        return { end: page.byteStart + page.bytes, clusters: page.clusterEnd };
+    });
 }
 
 /** Throws unless the two materials of the torus are apart in every cluster of every level, and every cut is closed. */
@@ -201,16 +206,30 @@ await test('a file is a fraction of the arrays, and reads back as the same mesh 
     expect(back.complete).tobe(true);
     expect(back.clusterCount).tobe(plain.clusterCount);
     expect(back.vertexCount).tobe(plain.vertexCount);
-    for (let i = 0; i < plain.indices.length; i++) if (back.indices[i] !== plain.indices[i]) throw new Error(`index ${i} differs`);
-    let off = 0, turned = 0;
+    expect(back.storedTriangles).tobe(plain.storedTriangles);
+    // The file has the clusters page by page and the vertices as those use them: a vertex
+    // is found again by the step of the 16 bits its place was rounded to.
+    let lo = [Infinity, Infinity, Infinity], extent = 0;
+    for (let v = 0; v < plain.vertexCount; v++) for (let k = 0; k < 3; k++) lo[k] = Math.min(lo[k], plain.vertices[v * 8 + k]);
+    for (let v = 0; v < plain.vertexCount; v++) for (let k = 0; k < 3; k++) extent = Math.max(extent, plain.vertices[v * 8 + k] - lo[k]);
+    const step = extent / 65535;
+    const keyOf = (m: ClusterMesh, v: number) => [0, 1, 2].map(k => Math.round((m.vertices[v * 8 + k] - lo[k]) / step)).join();
+    const normals = new Map<string, number[]>();
     for (let v = 0; v < plain.vertexCount; v++) {
-        const o = v * 8;
-        for (let k = 0; k < 3; k++) off = Math.max(off, Math.abs(back.vertices[o + k] - plain.vertices[o + k]));
-        turned = Math.max(turned, Math.hypot(back.vertices[o + 3] - plain.vertices[o + 3], back.vertices[o + 4] - plain.vertices[o + 4], back.vertices[o + 5] - plain.vertices[o + 5]));
+        const key = keyOf(plain, v);
+        if (!normals.has(key)) normals.set(key, []);
+        normals.get(key)!.push(v);
     }
-    // 16 bits along a box three units long; 10 bits for a normal
-    if (off > 3 / 65535) throw new Error(`a position moved by ${off}`);
+    let turned = 0;
+    for (let v = 0; v < back.vertexCount; v++) {
+        const o = v * 8, same = normals.get(keyOf(back, v));
+        if (!same) throw new Error(`vertex ${v} is at no place of the mesh that was written`);
+        turned = Math.max(turned, Math.min(...same.map(w => Math.hypot(back.vertices[o + 3] - plain.vertices[w * 8 + 3], back.vertices[o + 4] - plain.vertices[w * 8 + 4], back.vertices[o + 5] - plain.vertices[w * 8 + 5]))));
+    }
+    // 10 bits for a normal
     if (turned > 0.01) throw new Error(`a normal turned by ${turned}`);
+    // and the same clusters are drawn from anywhere
+    for (const eye of [[1.5, 0.2, 0], [3, 1, 2], [40, 0, 0]]) expect(openEdges(back, eye, 0.004).triangles).tobe(openEdges(plain, eye, 0.004).triangles);
     const cut = openEdges(back, [1.5, 0.2, 0], 0.004);
     if (cut.open) throw new Error(`${cut.open} open edges after reading back`);
     const names = await ClusterMesh.parse(await twoTone.serialize());
@@ -220,17 +239,43 @@ await test('a file is a fraction of the arrays, and reads back as the same mesh 
     if (!bad.includes('not a cluster mesh')) throw new Error(`a file of zeros: ${bad}`);
 })
 
-await test('every leading part of a file that ends with a page is a closed surface of its own', async () => {
-    const back = await ClusterMesh.parse(file);
-    const pages = pagesOf(file);
-    if (pages.length < 3) throw new Error(`${pages.length} pages`);
+await test('a file is cut into pages; any of them, with the pages it needs, is a closed surface', async () => {
+    const bytes = new Uint8Array(file);
+    const pages = await pagesOf(file);
+    if (pages.length < 6) throw new Error(`${pages.length} pages`);
     if (pages[0].end > file.byteLength / 4) throw new Error(`the first page ends at ${pages[0].end} of ${file.byteLength}`);
+    const open = () => ClusterMesh.open(async (from, to) => bytes.slice(from, to));
+    // The file from its start, a request at a time, as far as each gets.
+    const whole = await open();
+    expect(whole.loadedPages).tobe(1);
     let last = 0;
-    for (const page of pages) {
-        const cut = openEdges(back, [1.6, 0, 0], 0.002, page.clusters, page.error);
-        if (cut.open) throw new Error(`${cut.open} open edges with ${page.clusters} clusters`);
+    for (let round = 0; ; round++) {
+        const cut = openEdges(whole, [1.6, 0, 0], 0.002);
+        if (cut.open) throw new Error(`${cut.open} open edges with ${whole.loadedPages} pages`);
         if (cut.triangles < last) throw new Error(`fewer triangles with more of the file: ${cut.triangles} after ${last}`);
         last = cut.triangles;
+        if (whole.complete) break;
+        whole.requestMore();
+        await whole.whenIdle();
+    }
+    // A page from anywhere in it: the pages it needs come with it, and no others.
+    for (const p of [pages.length - 1, pages.length >> 1, 3]) {
+        const mesh = await open();
+        mesh.requestPages([p]);
+        await mesh.whenIdle();
+        const needed = new Set<number>([0]);
+        const add = (page: number) => { if (!needed.has(page)) { needed.add(page); mesh.pageInfo(page)!.needs.forEach(add); } };
+        add(p);
+        for (let page = 0; page < pages.length; page++) expect(mesh.isPageLoaded(page)).tobe(needed.has(page));
+        if (needed.size >= pages.length - 1) throw new Error(`page ${p} needs ${needed.size} of ${pages.length} pages`);
+        for (const eye of [[1.6, 0, 0], [-1.5, 0.3, 0.2], [0, 0.5, 1.4], [8, 2, 1]]) {
+            const cut = openEdges(mesh, eye, 0.002);
+            if (cut.open) throw new Error(`${cut.open} open edges with page ${p} and what it needs, from ${eye}`);
+        }
+        // from close by, more is drawn than of the first page alone
+        const alone = await open();
+        const where = mesh.pageInfo(p)!.clusterStart * CLUSTER_STRIDE, eye = [mesh.clusters[where], mesh.clusters[where + 1], mesh.clusters[where + 2]];
+        if (!(openEdges(mesh, eye, 0.002).triangles > openEdges(alone, eye, 0.002).triangles)) throw new Error(`page ${p} adds nothing from where it is`);
     }
 })
 
@@ -414,7 +459,7 @@ await test('the instance a point lies on is found, also where instances are link
 })
 
 await test('a mesh is drawn from its first page on, and finer as more of the file arrives', async () => {
-    const bytes = new Uint8Array(file), pages = pagesOf(file);
+    const bytes = new Uint8Array(file), pages = await pagesOf(file);
     let feed: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start(controller) { feed = controller; } });
     // the header and the first page, in pieces that do not end where anything does
@@ -458,7 +503,6 @@ await test('a mesh is drawn from its first page on, and finer as more of the fil
     feed!.close();
     await mesh.whenComplete;
     expect(mesh.complete).tobe(true);
-    expect(mesh.loadedError).tobe(0);
     const fine = await shot();
     const all = await renderer.readStats();
     noErrors();
@@ -470,7 +514,7 @@ await test('a mesh is drawn from its first page on, and finer as more of the fil
 })
 
 await test('a file that breaks off leaves a mesh that says so and draws what it has', async () => {
-    const bytes = new Uint8Array(file), pages = pagesOf(file);
+    const bytes = new Uint8Array(file), pages = await pagesOf(file);
     const cut = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes.slice(0, pages[1].end + 100)); controller.close(); } });
     const mesh = await ClusterMesh.fromStream(cut);
     let failure = '';
@@ -490,19 +534,20 @@ await test('a file that breaks off leaves a mesh that says so and draws what it 
     await settle(engine, 4);
 })
 
-await test('a mesh that is opened fetches its finer levels when the camera comes close, and only then', async () => {
-    const bytes = new Uint8Array(await plain.serialize({ firstPageTriangles: 512, pageTriangles: 2048 })), pages = pagesOf(bytes.buffer);
-    if (pages.length < 8) throw new Error(`${pages.length} pages`);
+await test('a mesh that is opened fetches the pieces a camera comes close to, at the level it needs, and only those', async () => {
+    const bytes = new Uint8Array(await plain.serialize({ firstPageTriangles: 512, pageTriangles: 2048 })), pages = await pagesOf(bytes.buffer);
+    if (pages.length < 16) throw new Error(`${pages.length} pages`);
     const asked: number[][] = [];
-    let fail = 0;
+    let fail = 0, failed = 0;
     const mesh = await ClusterMesh.open(async (from, to) => {
         asked.push([from, to]);
-        if (fail-- > 0) throw new Error('no connection');
+        if (fail-- > 0) { failed++; throw new Error('no connection'); }
         return bytes.slice(from, to);
     }, { requestBytes: 1 });
     // the header and the first page came with the first request
     expect(asked.length).tobe(1);
     expect(mesh.onDemand).tobe(true);
+    expect(mesh.loadedPages).tobe(1);
     expect(mesh.loadedClusters).tobe(pages[0].clusters);
 
     const object = new Object3D();
@@ -517,40 +562,68 @@ await test('a mesh that is opened fetches its finer levels when the camera comes
     expect((await renderer.readStats()).waiting).tobe(0);
     expect(asked.length).tobe(1);
 
-    // nearer some of it is asked for, page by page; a request that fails is made again
-    fail = 1;
+    // nearer some of it is asked for, level by level
+    const settled = async () => {
+        for (let i = 0, before = -1; i < 60 && (before !== asked.length || (await renderer.readStats()).waiting); i++) {
+            before = asked.length;
+            await settle(engine, 12);
+            await mesh.whenIdle();
+        }
+    };
     camera.lookAt(new Vector3(0, 5, 0.01), new Vector3(0, 0, 0));
-    const loaded = () => pages.findIndex(page => page.clusters === mesh.loadedClusters) + 1;
-    let before = -1;
-    for (let i = 0; i < 40 && before !== asked.length; i++) { before = asked.length; await settle(engine, 12); }
+    await settled();
     noErrors();
-    const some = loaded();
+    const some = mesh.loadedPages;
     if (!(some > 1 && some < pages.length)) throw new Error(`${some} of ${pages.length} pages at a middle distance, ${JSON.stringify(await renderer.readStats())}, ${asked.length} requests, ${mesh.loadError}`);
     expect((await renderer.readStats()).waiting).tobe(0);
-    // one request a page after the first, and the one that failed
-    expect(asked.length).tobe(some + 1);
-    expect(asked[asked.length - 1][1]).tobe(pages[some - 1].end);
     expect(mesh.complete).tobe(false);
 
-    // close, and with next to no error allowed, all of it
-    renderer.errorThreshold = 0.02;
-    camera.lookAt(new Vector3(0, 3, 0.01), new Vector3(0, 0, 0));
-    await Promise.race([mesh.whenComplete, new Promise((_, reject) => setTimeout(() => reject(new Error(`still ${loaded()} of ${pages.length} pages`)), 20000))]);
-    expect(mesh.complete).tobe(true);
-    expect(mesh.loadedError).tobe(0);
+    // Close to one side of the ring, with so little error allowed that what is nearer
+    // than 1 is drawn at the finest level: of that side, and not of the other. A request
+    // that fails is made again.
+    fail = 1;
+    const whole = await ClusterMesh.parse(bytes);
+    const replaced: number[] = [];
+    for (let c = 0; c < whole.clusterCount; c++) if (whole.clusters[c * CLUSTER_STRIDE + 12] === 0) replaced.push(whole.clusters[c * CLUSTER_STRIDE + 13]);
+    replaced.sort((a, b) => a - b);
+    const pixels = Math.abs(camera.projectionMatrix.rawData[5]) * engine.context3D.presentationSize[1] * 0.5;
+    renderer.errorThreshold = replaced[replaced.length - 1] * pixels;
+    const eye = [1.9, 0.5, 0];
+    camera.lookAt(new Vector3(eye[0], eye[1], eye[2]), new Vector3(1.2, 0, 0));
+    await settled();
+    noErrors();
+    expect((await renderer.readStats()).waiting).tobe(0);
+    const near: number[] = [], far: number[] = [];
+    for (let c = 0; c < mesh.clusterCount; c++) {
+        const o = c * CLUSTER_STRIDE, page = mesh.pageOfCluster(c);
+        // only a cluster that is there says what it is; of the others the page tells: the finest are in the last pages
+        if (mesh.isPageLoaded(page) ? mesh.clusters[o + 12] === 0 : false) near.push(Math.hypot(mesh.clusters[o] - eye[0], mesh.clusters[o + 1] - eye[1], mesh.clusters[o + 2] - eye[2]));
+    }
+    for (let c = 0; c < whole.clusterCount; c++) {
+        const o = c * CLUSTER_STRIDE;
+        if (whole.clusters[o + 12] === 0 && !mesh.isPageLoaded(whole.pageOfCluster(c))) far.push(Math.hypot(whole.clusters[o] - eye[0], whole.clusters[o + 1] - eye[1], whole.clusters[o + 2] - eye[2]));
+    }
+    const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
+    if (!near.length || !far.length) throw new Error(`${near.length} of the finest clusters are there and ${far.length} are not`);
+    if (!(mean(near) < mean(far) * 0.85) || far.length < near.length / 4) throw new Error(`the ${near.length} finest clusters that are there are ${mean(near)} away, the ${far.length} that are not ${mean(far)}`);
+    if (!(mesh.loadedBytes < bytes.length * 0.9)) throw new Error(`${mesh.loadedBytes} of ${bytes.length} bytes fetched for one side`);
+    // what came with the first request needed none; every other page was a request of its own
+    expect(failed).tobe(1);
+    expect(mesh.loadError).tobe(null);
+    if (asked.length < 4 || asked.length > mesh.loadedPages + 1) throw new Error(`${asked.length} requests for ${mesh.loadedPages} pages`);
+    expect(mesh.complete).tobe(false);
     const picture = await shot();
     noErrors();
     if (count(picture, 0, 16, isRed) < 8) throw new Error('nothing drawn: ' + rows(picture));
-    expect((await renderer.readStats()).waiting).tobe(0);
     object.destroy();
+    renderer.errorThreshold = 1;
+    camera.lookAt(new Vector3(0, 3, 0.01), new Vector3(0, 0, 0));
     await settle(engine, 4);
 
     // and all at once, for whoever wants it all
-    const whole = await ClusterMesh.open(async (from, to) => bytes.slice(from, to));
-    expect(whole.complete).tobe(false);
-    await whole.loadAll();
-    expect(whole.complete).tobe(true);
-    expect(whole.indices.every((value, i) => value === mesh.indices[i])).tobe(true);
+    await mesh.loadAll();
+    expect(mesh.complete).tobe(true);
+    expect(mesh.indices.every((value, i) => value === whole.indices[i])).tobe(true);
 })
 
 await test('a normal map shades the clusters, and a model keeps its materials', async () => {

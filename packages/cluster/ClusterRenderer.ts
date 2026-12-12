@@ -12,15 +12,35 @@ const CULL_PLAIN = {}, CULL_OCCLUSION = {};
 
 /** The buffers of a mesh on one device, shared by the renderers that draw it. */
 interface MeshBuffers {
+    /** As large as the whole mesh; filled where its pages are there. */
     vertices: StorageGPUBuffer;
     indices: StorageGPUBuffer;
+    /**
+     * The clusters that are there, by the error of their replacement, largest first:
+     * {@link TABLE_STRIDE} words each. Another buffer when more are there than it has room
+     * for; `generation` tells.
+     */
     clusters: GPUBuffer;
+    capacity: number;
+    generation: number;
+    /** Clusters in the table. */
+    rows: number;
+    /** A word for each page: set by the compute pass where it drew a cluster for want of the finer ones of that page. */
+    feedback: GPUBuffer;
+    /** Whether the words are being read back. */
+    asking: boolean;
     users: number;
-    /** How much of the mesh is in them; a mesh that is still arriving has more each time. */
-    uploadedClusters: number;
-    uploadedIndices: number;
-    uploadedVertices: number;
+    /** The version of the mesh that is in them, and the pages that were sent. */
+    version: number;
+    sent: Uint8Array;
 }
+
+/**
+ * Words per cluster of the table on the GPU: the sixteen of the mesh; the page to ask for
+ * when the cluster is drawn for want of finer ones, or NONE; its own page; two unused.
+ */
+const TABLE_STRIDE = 20;
+const NONE = 0xffffffff;
 
 /** What one camera of a frame draws from. */
 interface CullRegion {
@@ -92,7 +112,7 @@ const PULL_GROUP: { [passType: number]: number } = {
  *
  * A mesh that is still arriving ({@link ClusterMesh.stream}) is drawn with what is there.
  * Of a mesh that is fetched on demand ({@link ClusterMesh.open}) the renderer asks for
- * finer levels when the view camera comes closer than what is there allows.
+ * the pieces a camera comes closer to than what is there allows, at the level it needs.
  *
  * The mesh is rigid: no skin, no morph targets. The materials are opaque or alpha-tested.
  * Cluster renderers can share a material; a `MeshRenderer` cannot use the material of a
@@ -314,20 +334,17 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         return best;
     }
 
-    /** The finest clusters that are there, for {@link _surfaceDistance}; and how many clusters that was read from. */
-    private _leaves: { clusters: Uint32Array, loaded: number } | null = null;
+    /** The finest clusters that are there, for {@link _surfaceDistance}; and the version of the mesh they were read from. */
+    private _leaves: { clusters: Uint32Array, version: number } | null = null;
 
     /** How far a point, in the space of the mesh, is from its finest surface that is there. */
     private _surfaceDistance(x: number, y: number, z: number): number {
         const mesh = this._mesh!, clusters = mesh.clusters, vertices = mesh.vertices, indices = mesh.indices;
         const words = new Uint32Array(clusters.buffer, clusters.byteOffset, clusters.length);
-        if (!this._leaves || this._leaves.loaded !== mesh.loadedClusters) {
+        if (!this._leaves || this._leaves.version !== mesh.version) {
             const list: number[] = [];
-            for (let c = 0; c < mesh.loadedClusters; c++) {
-                const error = clusters[c * CLUSTER_STRIDE + 12];
-                if (error === 0 || error < mesh.loadedError) list.push(c);
-            }
-            this._leaves = { clusters: Uint32Array.from(list), loaded: mesh.loadedClusters };
+            for (let c = 0; c < mesh.clusterCount; c++) if (mesh.isFinestLoaded(c)) list.push(c);
+            this._leaves = { clusters: Uint32Array.from(list), version: mesh.version };
         }
         let best = Infinity;
         for (const c of this._leaves.clusters) {
@@ -439,8 +456,13 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             const indices = new StorageGPUBuffer(Math.max(4, mesh.indices.length));
             indices.visibility = GPUShaderStage.VERTEX;
             (indices as any)._boundCtx ||= ctx;
-            const clusters = ctx.device.createBuffer({ label: 'Cluster table', size: Math.max(CLUSTER_STRIDE * 4, mesh.clusters.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-            buffers = { vertices, indices, clusters, users: 0, uploadedClusters: 0, uploadedIndices: 0, uploadedVertices: 0 };
+            const capacity = Math.max(1, mesh.pageCount ? mesh.loadedClusters * 2 : mesh.clusterCount);
+            const pages = Math.max(1, mesh.pageCount);
+            buffers = {
+                vertices, indices, capacity, generation: 0, rows: 0, users: 0, version: -1, sent: new Uint8Array(pages), asking: false,
+                clusters: ctx.device.createBuffer({ label: 'Cluster table', size: capacity * TABLE_STRIDE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }),
+                feedback: ctx.device.createBuffer({ label: 'Cluster pages wanted', size: pages * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }),
+            };
             byCtx.set(ctx, buffers);
         }
         buffers.users++;
@@ -449,19 +471,58 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         return buffers;
     }
 
-    /** Send what the mesh has and its buffers have not. */
+    /** Send the pages the mesh has and its buffers have not, and the table of the clusters that are there. */
     private _upload(ctx: Context3D, buffers: MeshBuffers): void {
-        const mesh = this._mesh!, queue = ctx.device.queue;
+        const mesh = this._mesh!, device = ctx.device, queue = device.queue;
         const send = (to: GPUBuffer, data: Float32Array | Uint32Array, from: number, until: number) => {
             if (until > from) queue.writeBuffer(to, from * 4, data.buffer as ArrayBuffer, data.byteOffset + from * 4, (until - from) * 4);
         };
-        // The clusters last: they name the indices, which name the vertices.
-        send(buffers.vertices.buffer, mesh.vertices, buffers.uploadedVertices * CLUSTER_VERTEX_STRIDE, mesh.loadedVertices * CLUSTER_VERTEX_STRIDE);
-        send(buffers.indices.buffer, mesh.indices, buffers.uploadedIndices, mesh.loadedIndices);
-        send(buffers.clusters, mesh.clusters, buffers.uploadedClusters * CLUSTER_STRIDE, mesh.loadedClusters * CLUSTER_STRIDE);
-        buffers.uploadedVertices = mesh.loadedVertices;
-        buffers.uploadedIndices = mesh.loadedIndices;
-        buffers.uploadedClusters = mesh.loadedClusters;
+        const pages = mesh.pageCount;
+        // The clusters there are: all of a mesh that was built, those of the pages that are there of one from a file.
+        const rows = new Uint32Array(mesh.loadedClusters);
+        let count = 0;
+        if (!pages) {
+            if (!buffers.sent[0]) {
+                send(buffers.vertices.buffer, mesh.vertices, 0, mesh.vertices.length);
+                send(buffers.indices.buffer, mesh.indices, 0, mesh.indices.length);
+                buffers.sent[0] = 1;
+            }
+            for (let c = 0; c < rows.length; c++) rows[count++] = c;
+        }
+        for (let p = 0; p < pages; p++) {
+            if (!mesh.isPageLoaded(p)) continue;
+            const page = mesh.pageInfo(p)!;
+            if (!buffers.sent[p]) {
+                send(buffers.vertices.buffer, mesh.vertices, page.vertexStart * CLUSTER_VERTEX_STRIDE, page.vertexEnd * CLUSTER_VERTEX_STRIDE);
+                send(buffers.indices.buffer, mesh.indices, page.indexStart, page.indexEnd);
+                buffers.sent[p] = 1;
+            }
+            for (let c = page.clusterStart; c < page.clusterEnd; c++) rows[count++] = c;
+        }
+        // The table last: it names the indices, which name the vertices. By the error of
+        // what replaces a cluster, largest first: an instance far away reads only its start.
+        const errors = mesh.clusters;
+        let ordered = true;
+        for (let i = 1; i < count && ordered; i++) ordered = errors[rows[i - 1] * CLUSTER_STRIDE + 13] >= errors[rows[i] * CLUSTER_STRIDE + 13];
+        if (!ordered) rows.subarray(0, count).sort((a, b) => errors[b * CLUSTER_STRIDE + 13] - errors[a * CLUSTER_STRIDE + 13] || a - b);
+        const table = new Uint32Array(count * TABLE_STRIDE);
+        const words = new Uint32Array(errors.buffer, errors.byteOffset, errors.length);
+        const source = mesh.sourcePage;
+        for (let i = 0; i < count; i++) {
+            const c = rows[i], o = i * TABLE_STRIDE;
+            table.set(words.subarray(c * CLUSTER_STRIDE, (c + 1) * CLUSTER_STRIDE), o);
+            table[o + 16] = source && source[c] >= 0 && !mesh.isPageLoaded(source[c]) ? source[c] : NONE;
+            table[o + 17] = pages ? mesh.pageOfCluster(c) : 0;
+        }
+        if (count > buffers.capacity) {
+            // Let go, not destroyed: bind groups of the frame in flight still name it.
+            buffers.capacity = Math.max(count, Math.min(mesh.clusterCount, buffers.capacity * 2));
+            buffers.clusters = device.createBuffer({ label: 'Cluster table', size: buffers.capacity * TABLE_STRIDE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+            buffers.generation++;
+        }
+        queue.writeBuffer(buffers.clusters, 0, table.buffer as ArrayBuffer);
+        buffers.rows = count;
+        buffers.version = mesh.version;
     }
 
     private _releaseMesh(): void {
@@ -474,6 +535,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         buffers.vertices.destroy();
         buffers.indices.destroy();
         buffers.clusters.destroy();
+        buffers.feedback.destroy();
     }
 
     private _releaseRegions(): void {
@@ -494,7 +556,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         const mesh = this._mesh;
         if (!mesh || !this._instanceCount || !mesh.loadedClusters) return false;
         const buffers = this._buffersOf(ctx);
-        if (buffers.uploadedClusters !== mesh.loadedClusters) this._upload(ctx, buffers);
+        if (buffers.version !== mesh.version) this._upload(ctx, buffers);
         if (!this._instances) {
             this._instances = new StorageGPUBuffer(this._instanceCount * INSTANCE_FLOATS);
             this._instances.visibility = GPUShaderStage.VERTEX;
@@ -550,6 +612,12 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             if (this._lateRegion) this._lateRegion.occlusionGroup = null;
         }
 
+        if (this._tableGeneration !== buffers.generation) {
+            // Another table: the bind groups name the one before.
+            this._tableGeneration = buffers.generation;
+            for (const each of this._regions) if (each) each.bindGroup = each.occlusionGroup = null;
+            if (this._lateRegion) this._lateRegion.bindGroup = this._lateRegion.occlusionGroup = null;
+        }
         const materialCount = mesh.materialCount;
         const argWords = ARGS_HEAD + 6 * materialCount;
         const slot = this._regions[region] ??= {
@@ -589,11 +657,10 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         f32[44] = Math.abs(projection[5]) * height * 0.5;
         f32[45] = Math.max(this.errorThreshold, 1e-4);
         f32[46] = projection[15] === 1 ? 1 : 0;
-        f32[47] = mesh.loadedError;
         f32.set(mesh.sphere, 48);
         f32.set(mesh.lodSphere, 52);
         const offset = region * this._maxDrawn;
-        u32[56] = this._instanceCount; u32[57] = mesh.loadedClusters; u32[58] = this._maxDrawn; u32[59] = offset;
+        u32[56] = this._instanceCount; u32[57] = buffers.rows; u32[58] = this._maxDrawn; u32[59] = offset;
         u32[60] = planeCount; u32[61] = world.index; u32[62] = materialCount; u32[63] = this._slots;
         if (hiz) {
             // The pyramid is what the camera saw a frame ago, if it drew then.
@@ -628,25 +695,33 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
         pass.end();
         gpu.endCommandEncoder(command);
         this._culledCameras.set(camera, region);
-        if (mesh.onDemand && !mesh.complete && camera === view.camera && !this._asking) this._askForMore(device, mesh, slot.args);
+        if (mesh.onDemand && !mesh.complete && camera === view.camera && !buffers.asking) this._askForPages(device, mesh, buffers);
     }
 
-    private _asking: boolean = false;
+    private _tableGeneration: number = -1;
 
-    /** Of a mesh that is fetched on demand: have it fetch more when the view camera drew clusters for want of finer ones. */
-    private _askForMore(device: GPUDevice, mesh: ClusterMesh, args: GPUBuffer): void {
-        this._asking = true;
-        const read = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    /**
+     * Of a mesh that is fetched on demand: have it fetch the pages the cameras marked
+     * since this was last done, where they drew clusters for want of finer ones.
+     */
+    private _askForPages(device: GPUDevice, mesh: ClusterMesh, buffers: MeshBuffers): void {
+        buffers.asking = true;
+        const bytes = buffers.feedback.size;
+        const read = device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         const command = device.createCommandEncoder();
-        command.copyBufferToBuffer(args, 12, read, 0, 4);
+        command.copyBufferToBuffer(buffers.feedback, 0, read, 0, bytes);
         device.queue.submit([command.finish()]);
+        // The marks start again: a page that is still wanted is marked again.
+        device.queue.writeBuffer(buffers.feedback, 0, new ArrayBuffer(bytes));
         read.mapAsync(GPUMapMode.READ).then(() => {
-            const waiting = new Uint32Array(read.getMappedRange())[0];
+            const marks = new Uint32Array(read.getMappedRange());
+            const pages: number[] = [];
+            for (let p = 0; p < marks.length; p++) if (marks[p]) pages.push(p);
             read.unmap();
-            if (waiting > 0 && this._mesh === mesh) mesh.requestMore();
+            if (pages.length) mesh.requestPages(pages);
         }, () => { }).then(() => {
             read.destroy();
-            this._asking = false;
+            buffers.asking = false;
         });
     }
 
@@ -705,6 +780,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
             { binding: 3, resource: { buffer: this._draws!.buffer } },
             { binding: 4, resource: { buffer: slot.args } },
             { binding: 5, resource: { buffer: this._found! } },
+            { binding: 8, resource: { buffer: this._meshBuffers!.feedback } },
         ];
         if (!hiz) return slot.bindGroup ??= ctx.device.createBindGroup({ layout: ClusterRenderer._pipelines(ctx, false).layout, entries });
         return slot.occlusionGroup ??= ctx.device.createBindGroup({
@@ -724,6 +800,7 @@ export class ClusterRenderer extends MeshRenderer implements CameraCulled {
                 { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
                 { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
                 { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+                { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
             ];
             if (occlusion) {
                 entries.push(
