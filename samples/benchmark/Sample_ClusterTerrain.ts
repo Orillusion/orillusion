@@ -8,7 +8,8 @@ import { ClusterMesh, ClusterRenderer, buildClusterMeshInWorker } from '@orillus
 // Parameters: ?nu=1024 (the landscape has 2 * nu * nu triangles: two million, which take
 // some twenty seconds to build), ?mode=whole (read the whole file first, to compare),
 // ?fly=0 (stand still and look around with the mouse), ?latency=30 (milliseconds a
-// request takes), ?threshold=1 (error allowed, in pixels), ?page=8192 (triangles a page).
+// request takes), ?threshold=1 (error allowed, in pixels), ?page=8192 (triangles a page),
+// ?budget=0 (megabytes the pages may take before those out of use are let go of; 0 for no limit).
 export class Sample_ClusterTerrain {
     scene: Scene3D;
 
@@ -22,6 +23,7 @@ export class Sample_ClusterTerrain {
         const latency = Number(query.get('latency') ?? 30);
         const threshold = Number(query.get('threshold') ?? 1);
         const pageTriangles = Number(query.get('page') ?? 8192);
+        const budget = Number(query.get('budget') ?? 0);
 
         const engine = await Engine3D.init({ setting: { pick: { enable: false }, shadow: { enable: false } } as any });
         this.scene = new Scene3D();
@@ -69,6 +71,7 @@ export class Sample_ClusterTerrain {
         };
         const mesh = whole ? await ClusterMesh.parse(await file.arrayBuffer()) : await ClusterMesh.open(read);
         const firstPicture = (performance.now() - started) / 1000;
+        if (budget > 0) mesh.memoryBudget = budget * 1048576;
 
         const material = new LitMaterial();
         material.baseColor = new Color(0.55, 0.6, 0.4, 1); material.roughness = 0.9; material.metallic = 0;
@@ -103,11 +106,12 @@ export class Sample_ClusterTerrain {
             + `first picture ${firstPicture.toFixed(2)} s after opening it\n`;
         const report = async () => {
             const stats = await renderer.readStats();
-            const fetched = whole ? '' : `fetched: ${mesh.loadedPages} pages, ${megabytes(mesh.loadedBytes)} (${Math.round(mesh.loadedBytes / file.size * 100)} %) in ${requests} requests\n`;
+            const fetched = whole ? '' : `fetched: ${megabytes(mesh.loadedBytes)} (${Math.round(mesh.loadedBytes / file.size * 100)} %) in ${requests} requests, unpacked in ${(mesh.unpackMilliseconds / Math.max(1, mesh.loadedPages + mesh.releasedPages)).toFixed(1)} ms a page\n`
+                + `held: ${mesh.loadedPages} pages, ${megabytes(mesh.loadedMemory)}` + (mesh.releasedPages ? `; ${mesh.releasedPages} let go of` : '') + '\n';
             const drawn = stats ? `drawn: ${stats.clusters.toLocaleString()} clusters, ${stats.triangles.toLocaleString()} triangles` + (stats.waiting ? `, ${stats.waiting} waiting for finer ones` : '') : '';
             label.textContent = head + fetched + drawn;
             // what `npm run bench` prints next to the frame time
-            top.__benchNote = (window as any).__benchNote = (fetched + drawn).replace('\n', '; ');
+            top.__benchNote = (window as any).__benchNote = (fetched + drawn).replace(/\n/g, '; ');
             top.__benchReady = (window as any).__benchReady = true;
         };
         setTimeout(report, 1500);

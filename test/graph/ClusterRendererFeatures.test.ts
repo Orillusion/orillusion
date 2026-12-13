@@ -42,7 +42,9 @@ function openEdges(m: ClusterMesh, eye: number[], threshold: number): { open: nu
     const ids = new Map<string, number>(), place = new Int32Array(m.vertexCount).fill(-1);
     const placeOf = (v: number): number => {
         if (place[v] >= 0) return place[v];
-        const key = `${m.vertices[v * 8]},${m.vertices[v * 8 + 1]},${m.vertices[v * 8 + 2]}`;
+        // through the mesh: one that was opened keeps the vertices of each page apart
+        const at = m.vertexAt(v), from = m.vertexArray;
+        const key = `${from[at]},${from[at + 1]},${from[at + 2]}`;
         if (!ids.has(key)) ids.set(key, ids.size);
         return place[v] = ids.get(key)!;
     };
@@ -51,15 +53,15 @@ function openEdges(m: ClusterMesh, eye: number[], threshold: number): { open: nu
     const edges = new Map<number, number>();
     let triangles = 0, waiting = 0;
     for (let c = 0; c < m.clusterCount; c++) {
-        const o = c * CLUSTER_STRIDE;
-        if (m.pageCount && !m.isPageLoaded(m.pageOfCluster(c))) continue;
+        const o = c * CLUSTER_STRIDE, page = m.pageOfCluster(c);
+        if (m.pageCount && !m.isPageLoaded(page)) continue;
         const fine = seen(o + 4, f[o + 12]) <= threshold;
         if (!(fine || m.isFinestLoaded(c)) || !(seen(o + 8, f[o + 13]) > threshold)) continue;
         if (!fine) waiting++;
         const count = u[o + 15] & 0xffff;
         triangles += count;
         for (let i = 0; i < count * 3; i += 3) for (let e = 0; e < 3; e++) {
-            const a = placeOf(m.indices[u[o + 14] + i + e]), b = placeOf(m.indices[u[o + 14] + i + (e + 1) % 3]);
+            const a = placeOf(m.indexAt(u[o + 14] + i + e, page)), b = placeOf(m.indexAt(u[o + 14] + i + (e + 1) % 3, page));
             const key = a < b ? a * 4194304 + b : b * 4194304 + a;
             edges.set(key, (edges.get(key) ?? 0) + (a < b ? 1 : -1));
         }
@@ -615,15 +617,49 @@ await test('a mesh that is opened fetches the pieces a camera comes close to, at
     const picture = await shot();
     noErrors();
     if (count(picture, 0, 16, isRed) < 8) throw new Error('nothing drawn: ' + rows(picture));
-    object.destroy();
+
+    // With no memory to spare, what is not drawn from for a second goes: from far away
+    // that is all but the first page. The ring is drawn all the same.
+    const held = mesh.loadedMemory, pagesHeld = mesh.loadedPages;
+    mesh.memoryBudget = 0;
     renderer.errorThreshold = 1;
+    camera.lookAt(new Vector3(0, 150, 0.01), new Vector3(0, 0, 0));
+    for (let i = 0; i < 40 && mesh.loadedPages > 1; i++) await settle(engine, 12);
+    noErrors();
+    expect(mesh.loadedPages).tobe(1);
+    expect(mesh.releasedPages).tobe(pagesHeld - 1);
+    if (!(mesh.loadedMemory < held / 10)) throw new Error(`${mesh.loadedMemory} bytes held after ${held}`);
+    expect((await renderer.readStats()).waiting).tobe(0);
+    camera.lookAt(new Vector3(0, 6, 0.01), new Vector3(0, 0, 0));
+    const small = await shot();
+    noErrors();
+    if (count(small, 0, 16, isRed) < 4) throw new Error('nothing drawn after the pages went: ' + rows(small));
+    // Close again, the pages come back; those in use stay, whatever the budget.
+    const requests = asked.length;
     camera.lookAt(new Vector3(0, 3, 0.01), new Vector3(0, 0, 0));
+    await settled();
+    await settle(engine, 80);
+    noErrors();
+    if (!(mesh.loadedPages > 3 && asked.length > requests)) throw new Error(`${mesh.loadedPages} pages after coming back, ${asked.length - requests} requests`);
+    expect((await renderer.readStats()).waiting).tobe(0);
+    const back = await shot();
+    if (count(back, 0, 16, isRed) < 8) throw new Error('nothing drawn after coming back: ' + rows(back));
+    mesh.memoryBudget = Infinity;
+    object.destroy();
     await settle(engine, 4);
 
     // and all at once, for whoever wants it all
     await mesh.loadAll();
     expect(mesh.complete).tobe(true);
-    expect(mesh.indices.every((value, i) => value === whole.indices[i])).tobe(true);
+    for (let p = 0; p < pages.length; p++) {
+        const one = mesh.pageData(p)!, other = whole.pageData(p)!;
+        expect(one.indices.length).tobe(other.indices.length);
+        expect(one.indices.every((value, i) => value === other.indices[i])).tobe(true);
+        expect(one.vertices.every((value, i) => value === other.vertices[i])).tobe(true);
+    }
+    let refused = '';
+    try { await mesh.serialize(); } catch (e) { refused = String(e); }
+    if (!refused.includes('opened')) throw new Error(`writing a mesh that was opened: ${refused || 'no error'}`);
 })
 
 await test('a normal map shades the clusters, and a model keeps its materials', async () => {

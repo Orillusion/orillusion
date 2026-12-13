@@ -57,6 +57,18 @@ interface PageTable {
     deps: Uint32Array;
     /** 0: not there, 1: asked for, 2: there. */
     state: Uint8Array;
+    /** For each page, the pages that need it and are there or asked for. */
+    dependents: Uint32Array;
+    /** When each page was last drawn from, or arrived: milliseconds. */
+    used: Float64Array;
+}
+
+/** A page of a mesh that keeps its pages apart ({@link ClusterMesh.open}). */
+interface StoredPage {
+    vertices: Float32Array;
+    /** Numbers of vertices of the whole mesh. */
+    indices: Uint32Array;
+    rounded: Int32Array;
 }
 
 /** A page of a mesh: what {@link ClusterMesh.pageInfo} tells of it. */
@@ -172,7 +184,13 @@ class ByteSource {
  * replacement, largest first; a mesh read from a file has them page by page.
  */
 export class ClusterMesh {
+    /**
+     * The vertices, {@link CLUSTER_VERTEX_STRIDE} floats each. Empty for a mesh that was
+     * opened ({@link ClusterMesh.open}), which keeps the vertices and indices of each
+     * page apart, to let go of them: see {@link pageData} and {@link vertexAt}.
+     */
     public vertices: Float32Array = new Float32Array(0);
+    /** Numbers of vertices, three per triangle, cluster after cluster. Empty for a mesh that was opened. */
     public indices: Uint32Array = new Uint32Array(0);
     public clusters: Float32Array = new Float32Array(0);
     /** The most triangles a cluster holds. */
@@ -225,6 +243,24 @@ export class ClusterMesh {
     public loadedBytes: number = 0;
     /** Called with each page as it arrives. */
     public readonly pageListeners: Set<(page: number) => void> = new Set();
+    /**
+     * Of a mesh that was opened: the bytes its pages may take, as arrays here and again in
+     * the buffers of each device that draws it. Above that, pages nothing was drawn from
+     * for a second are let go of, the longest unused first, and fetched again when a
+     * camera needs them. What is being drawn stays, however much it is. Infinite by default.
+     */
+    public memoryBudget: number = Infinity;
+    /** Bytes the pages that are there take as arrays. */
+    public loadedMemory: number = 0;
+    /** Pages that were let go of so far. */
+    public releasedPages: number = 0;
+    /** Milliseconds this thread spent unpacking pages so far (inflating them is the browser's, elsewhere). */
+    public unpackMilliseconds: number = 0;
+
+    /** Of a mesh that was opened: its pages, each with its own arrays; null where a page is not there. */
+    private _store: (StoredPage | null)[] | null = null;
+    private _vertexCount: number = 0;
+    private _indexCount: number = 0;
 
     private _table: PageTable | null = null;
     private _quantization: ClusterQuantization | null = null;
@@ -238,7 +274,7 @@ export class ClusterMesh {
     }
 
     public get vertexCount(): number {
-        return this.vertices.length / CLUSTER_VERTEX_STRIDE;
+        return this._store ? this._vertexCount : this.vertices.length / CLUSTER_VERTEX_STRIDE;
     }
 
     /** Materials the clusters refer to. */
@@ -248,7 +284,7 @@ export class ClusterMesh {
 
     /** Triangles of every level together. */
     public get storedTriangles(): number {
-        return this.indices.length / 3;
+        return (this._store ? this._indexCount : this.indices.length) / 3;
     }
 
     /** Whether all of the mesh is there. */
@@ -258,7 +294,8 @@ export class ClusterMesh {
 
     /** How much of the mesh is there, from 0 to 1. */
     public get progress(): number {
-        return this.indices.length ? this.loadedIndices / this.indices.length : 1;
+        const all = this.storedTriangles * 3;
+        return all ? this.loadedIndices / all : 1;
     }
 
     /** Pages of the file the mesh is read from; 0 for a mesh that was built. */
@@ -286,6 +323,69 @@ export class ClusterMesh {
             vertexStart: t.vertexStart[page], vertexEnd: t.vertexStart[page + 1], byteStart: t.byteStart[page], bytes: t.byteStart[page + 1] - t.byteStart[page],
             needs: Array.from(t.deps.subarray(t.depStart[page], t.depStart[page + 1])), loaded: t.state[page] === 2,
         };
+    }
+
+    /**
+     * The vertices and indices of a page that is there: those of the mesh that are its
+     * own. The indices are numbers of vertices of the whole mesh, some of them of pages
+     * this one needs ({@link vertexAt}). Page 0 of a mesh that was built is all of it.
+     */
+    public pageData(page: number): { vertices: Float32Array, indices: Uint32Array } | null {
+        const t = this._table;
+        if (!t) return page === 0 ? { vertices: this.vertices, indices: this.indices } : null;
+        if (t.state[page] !== 2) return null;
+        if (this._store) return this._store[page];
+        return {
+            vertices: this.vertices.subarray(t.vertexStart[page] * CLUSTER_VERTEX_STRIDE, t.vertexStart[page + 1] * CLUSTER_VERTEX_STRIDE),
+            indices: this.indices.subarray(t.indexStart[page], t.indexStart[page + 1]),
+        };
+    }
+
+    /** The number of the first vertex of a page. */
+    public vertexStartOf(page: number): number {
+        return this._table ? this._table.vertexStart[page] : 0;
+    }
+
+    /** The number of the first index of a page. */
+    public indexStartOf(page: number): number {
+        return this._table ? this._table.indexStart[page] : 0;
+    }
+
+    /** The page a vertex is in; 0 for a mesh that was built. */
+    public pageOfVertex(vertex: number): number {
+        const t = this._table;
+        if (!t) return 0;
+        let lo = 0, hi = t.count - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (t.vertexStart[mid] <= vertex) lo = mid; else hi = mid - 1;
+        }
+        return lo;
+    }
+
+    /** The array the last call of {@link vertexAt} found its vertex in. */
+    public vertexArray: Float32Array = this.vertices;
+
+    /**
+     * Where a vertex is: its first float in {@link vertexArray}, which this sets. -1 when
+     * its page is not there.
+     */
+    public vertexAt(vertex: number): number {
+        if (!this._store) {
+            this.vertexArray = this.vertices;
+            return vertex * CLUSTER_VERTEX_STRIDE;
+        }
+        const page = this.pageOfVertex(vertex), stored = this._store[page];
+        if (!stored) return -1;
+        this.vertexArray = stored.vertices;
+        return (vertex - this._table!.vertexStart[page]) * CLUSTER_VERTEX_STRIDE;
+    }
+
+    /** The vertex a corner of a cluster names: `index` counts as the first index of a cluster does. -1 when the page is not there. */
+    public indexAt(index: number, page: number): number {
+        if (!this._store) return this.indices[index];
+        const stored = this._store[page];
+        return stored ? stored.indices[index - this._table!.indexStart[page]] : -1;
     }
 
     /** The page a cluster is in; 0 for a mesh that was built. */
@@ -402,6 +502,7 @@ export class ClusterMesh {
      */
     public async serialize(options: ClusterSerializeOptions = {}): Promise<ArrayBuffer> {
         if (!this.complete) throw new Error('ClusterMesh.serialize: the mesh is not complete yet');
+        if (this._store) throw new Error('ClusterMesh.serialize: a mesh that was opened keeps its pages apart; read the file with ClusterMesh.parse to write it again');
         const clamp = (value: number | undefined, fallback: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.floor(value ?? fallback)));
         const positionBits = clamp(options.positionBits, 16, 8, 24), normalBits = clamp(options.normalBits, 10, 6, 16), uvBits = clamp(options.uvBits, 14, 8, 16);
         const layout = this._layout(Math.max(1, Math.floor(options.firstPageTriangles ?? 4096)), Math.max(1, Math.floor(options.pageTriangles ?? 8192)));
@@ -657,7 +758,7 @@ export class ClusterMesh {
         const listAt = 12 + new DataView(bytes.buffer, bytes.byteOffset, 12).getUint32(8, true);
         if (new DataView(bytes.buffer, bytes.byteOffset, 12).getUint32(0, true) !== MAGIC) throw new Error('ClusterMesh: not a cluster mesh');
         await need(listAt);
-        const { mesh, header } = ClusterMesh._begin(new DataView(bytes.buffer, bytes.byteOffset, 12), bytes.subarray(12, listAt));
+        const { mesh, header } = ClusterMesh._begin(new DataView(bytes.buffer, bytes.byteOffset, 12), bytes.subarray(12, listAt), true);
         await need(listAt + header.directory);
         await mesh._setPages(header, bytes.subarray(listAt, listAt + header.directory), listAt + header.directory);
         mesh.onDemand = true;
@@ -685,7 +786,7 @@ export class ClusterMesh {
         while (stack.length) {
             const p = stack.pop()!;
             if (!(p >= 0 && p < t.count) || t.state[p]) continue;
-            t.state[p] = 1;
+            this._ask(p, true);
             this._wanted.add(p);
             asked = true;
             for (let i = t.depStart[p]; i < t.depStart[p + 1]; i++) stack.push(t.deps[i]);
@@ -724,6 +825,71 @@ export class ClusterMesh {
         while (this._loading) await this._loading;
     }
 
+    /** A page goes from not there to asked for, or back: the pages it needs are told. */
+    private _ask(page: number, asked: boolean): void {
+        const t = this._table!;
+        t.state[page] = asked ? 1 : 0;
+        for (let i = t.depStart[page]; i < t.depStart[page + 1]; i++) t.dependents[t.deps[i]] += asked ? 1 : -1;
+    }
+
+    /**
+     * Tell a mesh that was opened which pages were drawn from just now; a
+     * {@link ClusterRenderer} does. The others grow old, and go first when the mesh takes
+     * more than its {@link memoryBudget}.
+     */
+    public touchPages(pages: ArrayLike<number>): void {
+        const t = this._table;
+        if (!t) return;
+        const now = performance.now();
+        for (let i = 0; i < pages.length; i++) if (pages[i] < t.count) t.used[pages[i]] = now;
+        this._fit();
+    }
+
+    /**
+     * Let go of pages of a mesh that was opened. A page stays while another that is
+     * there, or on its way, needs it; the first page always stays.
+     * @returns how many went
+     */
+    public releasePages(pages: ArrayLike<number>): number {
+        const t = this._table, store = this._store;
+        if (!t || !store) return 0;
+        let gone = 0;
+        for (let i = 0; i < pages.length; i++) {
+            const p = pages[i], stored = store[p];
+            if (!(p > 0 && p < t.count) || t.state[p] !== 2 || t.dependents[p] || !stored) continue;
+            store[p] = null;
+            this._ask(p, false);
+            this.loadedMemory -= stored.vertices.byteLength + stored.indices.byteLength + stored.rounded.byteLength;
+            this.loadedVertices -= stored.vertices.length / CLUSTER_VERTEX_STRIDE;
+            this.loadedIndices -= stored.indices.length;
+            this.loadedClusters -= t.clusterStart[p + 1] - t.clusterStart[p];
+            gone++;
+        }
+        if (gone) {
+            this.releasedPages += gone;
+            this.version++;
+        }
+        return gone;
+    }
+
+    /** Let go of the pages that were not drawn from for the longest, while the mesh takes more than its budget. */
+    private _fit(): void {
+        const t = this._table;
+        if (!t || !this._store || this.loadedMemory <= this.memoryBudget) return;
+        const old = performance.now() - 1000;
+        // A page that goes may free the pages it needed: round after round.
+        for (let round = 0; round < 64 && this.loadedMemory > this.memoryBudget; round++) {
+            const idle: number[] = [];
+            for (let p = 1; p < t.count; p++) if (t.state[p] === 2 && !t.dependents[p] && t.used[p] < old) idle.push(p);
+            if (!idle.length) break;
+            idle.sort((a, b) => t.used[a] - t.used[b]);
+            for (const p of idle) {
+                if (this.loadedMemory <= this.memoryBudget) break;
+                this.releasePages([p]);
+            }
+        }
+    }
+
     private _pump(): void {
         this._loading ??= this._fetchWanted().then(() => { this.loadError = null; }, error => { this.loadError = error; }).then(() => {
             this._loading = null;
@@ -743,7 +909,7 @@ export class ClusterMesh {
             pages.push(p);
             for (let i = t.depStart[p]; i < t.depStart[p + 1]; i++) {
                 if (t.state[t.deps[i]]) continue;
-                t.state[t.deps[i]] = 1;
+                this._ask(t.deps[i], true);
                 stack.push(t.deps[i]);
             }
         }
@@ -772,7 +938,7 @@ export class ClusterMesh {
                 }
             }
         } catch (error) {
-            for (const p of pages) if (t.state[p] === 1) t.state[p] = 0;
+            for (const p of pages) if (t.state[p] === 1) this._ask(p, false);
             throw error;
         }
     }
@@ -800,14 +966,14 @@ export class ClusterMesh {
         }
         if (head.getUint32(0, true) !== MAGIC) throw new Error('ClusterMesh: not a cluster mesh');
         const jsonBytes = head.getUint32(8, true);
-        const { mesh, header } = ClusterMesh._begin(head, await source.read(jsonBytes));
+        const { mesh, header } = ClusterMesh._begin(head, await source.read(jsonBytes), false);
         await mesh._setPages(header, await source.read(header.directory), 12 + jsonBytes + header.directory);
         const t = mesh._table!;
         mesh.loadedBytes = t.byteStart[0];
         const page = async (p: number) => {
             const bytes = await source.read(t.byteStart[p + 1] - t.byteStart[p]);
             mesh.loadedBytes += bytes.length;
-            t.state[p] = 1;
+            mesh._ask(p, true);
             await mesh._readPage(p, bytes);
         };
         if (t.count) await page(0);
@@ -822,14 +988,20 @@ export class ClusterMesh {
     }
 
     /** A mesh as large as the header of a file says, with nothing in it yet. */
-    private static _begin(head: DataView, json: Uint8Array): { mesh: ClusterMesh, header: FileHeader } {
+    private static _begin(head: DataView, json: Uint8Array, apart: boolean): { mesh: ClusterMesh, header: FileHeader } {
         if (head.getUint32(0, true) !== MAGIC) throw new Error('ClusterMesh: not a cluster mesh');
         const version = head.getUint32(4, true);
         if (version !== VERSION) throw new Error(`ClusterMesh: version ${version}, this build reads version ${VERSION}`);
         const header: FileHeader = JSON.parse(new TextDecoder().decode(json));
         const mesh = new ClusterMesh();
-        mesh.vertices = new Float32Array(header.vertices * CLUSTER_VERTEX_STRIDE);
-        mesh.indices = new Uint32Array(header.indices);
+        if (apart) {
+            mesh._store = Array.from({ length: header.pages }, () => null);
+            mesh._vertexCount = header.vertices;
+            mesh._indexCount = header.indices;
+        } else {
+            mesh.vertices = new Float32Array(header.vertices * CLUSTER_VERTEX_STRIDE);
+            mesh.indices = new Uint32Array(header.indices);
+        }
         mesh.clusters = new Float32Array(header.clusters * CLUSTER_STRIDE);
         mesh.sourcePage = new Int32Array(header.clusters).fill(-1);
         mesh.maxTriangles = header.maxTriangles; mesh.triangleCount = header.triangles; mesh.levels = header.levels;
@@ -856,6 +1028,7 @@ export class ClusterMesh {
         const t: PageTable = {
             count, clusterStart: new Uint32Array(count + 1), indexStart: new Uint32Array(count + 1), vertexStart: new Uint32Array(count + 1),
             byteStart: new Float64Array(count + 1), depStart: new Uint32Array(count + 1), deps: new Uint32Array(0), state: new Uint8Array(count),
+            dependents: new Uint32Array(count), used: new Float64Array(count),
         };
         const deps: number[] = [];
         t.byteStart[0] = at;
@@ -891,9 +1064,21 @@ export class ClusterMesh {
         if (raw.length < 4 + sourceBytes) throw new Error('ClusterMesh: a page is cut short');
         const clusterStart = t.clusterStart[page], clusterCount = t.clusterStart[page + 1] - clusterStart;
         const indexStart = t.indexStart[page], vertexStart = t.vertexStart[page];
-        this._rounded ??= new Int32Array(this.vertexCount * 5);
+        const began = performance.now();
+        const store = this._store;
+        if (!store) this._rounded ??= new Int32Array(this.vertexCount * 5);
+        const flat = this._rounded;
         const data = decodeClusterPage(raw.subarray(4 + sourceBytes), CLUSTER_STRIDE, clusterCount, t.indexStart[page + 1] - indexStart,
-            vertexStart, t.vertexStart[page + 1] - vertexStart, q, this._rounded);
+            vertexStart, t.vertexStart[page + 1] - vertexStart, q, (vertex, out, at) => {
+                if (flat) {
+                    for (let k = 0; k < 5; k++) out[at + k] = flat[vertex * 5 + k];
+                    return;
+                }
+                const from = this.pageOfVertex(vertex), stored = store![from];
+                if (!stored) throw new Error('ClusterMesh: a page names a vertex of a page that is not there');
+                const o = (vertex - t.vertexStart[from]) * 5;
+                for (let k = 0; k < 5; k++) out[at + k] = stored.rounded[o + k];
+            });
         // Rounding moved the corners by up to half a step on each axis.
         const slack = q.step * 0.87;
         const floats = new Float32Array(data.clusters.buffer);
@@ -916,10 +1101,18 @@ export class ClusterMesh {
             this.sourcePage![clusterStart + c] = ahead ? page + ahead : -1;
         }
         this.clusters.set(floats, clusterStart * CLUSTER_STRIDE);
-        this.indices.set(data.indices, indexStart);
-        this.vertices.set(data.vertices, vertexStart * CLUSTER_VERTEX_STRIDE);
+        if (store) {
+            store[page] = { vertices: data.vertices, indices: data.indices, rounded: data.rounded };
+            this.loadedMemory += data.vertices.byteLength + data.indices.byteLength + data.rounded.byteLength;
+        } else {
+            this.indices.set(data.indices, indexStart);
+            this.vertices.set(data.vertices, vertexStart * CLUSTER_VERTEX_STRIDE);
+            flat!.set(data.rounded, vertexStart * 5);
+        }
         // Last, and together: a renderer may look between two pages, never inside one.
         t.state[page] = 2;
+        t.used[page] = performance.now();
+        this.unpackMilliseconds += t.used[page] - began;
         this.loadedVertices += data.vertices.length / CLUSTER_VERTEX_STRIDE;
         this.loadedIndices += data.indices.length;
         this.loadedClusters += clusterCount;
@@ -929,9 +1122,10 @@ export class ClusterMesh {
             this._source?.done();
         }
         for (const listener of this.pageListeners) listener(page);
+        this._fit();
     }
 
-    /** The vertices as whole numbers, as the file has them, while it is read: a page is guessed from those before it. */
+    /** Of a mesh that keeps its vertices in one array: they as whole numbers, as the file has them, while it is read. A page is guessed from those before it. */
     private _rounded: Int32Array | null = null;
 }
 

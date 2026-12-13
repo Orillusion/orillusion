@@ -25,6 +25,8 @@ const PORT = process.env.BENCH_PORT || '4102'
 const HOST = `http://localhost:${PORT}`
 const WARMUP = +(process.env.BENCH_WARMUP || 6)
 const SECONDS = +(process.env.BENCH_SECONDS || 6)
+// Seconds a sample is given to say it is ready (BENCH_READY=600 for a model that takes long to build).
+const READY = +(process.env.BENCH_READY || 240)
 const FILTER = (process.env.BENCH_FILTER || '').toLowerCase()
 const ASSETS = process.env.SAMPLE_ASSETS || 'https://cdn.orillusion.com/'
 const SERVED = /^\/(src|samples|node_modules|test|packages|@|__)/
@@ -42,6 +44,7 @@ const CASES = [
     ['no LOD, 2 500 instances of 130 000 triangles', './benchmark/Sample_ClusterLOD.ts', 'mode=instanced&instances=2500&nu=362'],
     ['cluster LOD, a landscape of two million triangles fetched as the camera flies over it', './benchmark/Sample_ClusterTerrain.ts', 'nu=1024'],
     ['cluster LOD, the same landscape with all of its file read', './benchmark/Sample_ClusterTerrain.ts', 'nu=1024&mode=whole'],
+    ['cluster LOD, the landscape fetched in flight with 24 MB for its pages', './benchmark/Sample_ClusterTerrain.ts', 'nu=1024&budget=24'],
     ['draw calls', './benchmark/Sample_drawCall.ts', ''],
     ['instanced draw calls', './benchmark/Sample_InstancedrawCall.ts', ''],
     ['instanced draw calls 2', './benchmark/Sample_InstancedrawCall2.ts', ''],
@@ -62,7 +65,7 @@ async function run() {
         const win = new BrowserWindow({ width: 1280, height: 720, webPreferences: { backgroundThrottling: false } })
         await win.loadURL(`${HOST}/test/samples/sample.html?target=${encodeURIComponent(target)}${query ? '&' + query : ''}`).catch(() => { })
         // A sample that prepares for long (builds a model) says when it is done.
-        for (let waited = 0; waited < 240; waited++) {
+        for (let waited = 0; waited < READY; waited++) {
             // (false while it prepares, true when done; a sample that says nothing is given three seconds to say so)
             const ready = await win.webContents.executeJavaScript('window.__benchReady').catch(() => true)
             if (ready === true || (ready === undefined && waited >= 3)) break

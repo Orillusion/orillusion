@@ -32,6 +32,8 @@ export interface ClusterPageData {
     indices: Uint32Array;
     /** Eight floats per vertex. */
     vertices: Float32Array;
+    /** Five whole numbers per vertex, the place and the texture coordinates as the file has them: later pages are guessed from them. */
+    rounded: Int32Array;
 }
 
 const SECTIONS = 7;
@@ -246,12 +248,11 @@ export function encodeClusterPage(clusters: Uint32Array, indices: Uint32Array, v
 
 /**
  * The reverse of {@link encodeClusterPage}.
- * @param rounded five whole numbers for every vertex of the mesh, the place and the texture
- * coordinates as the file has them: those of the pages before, which this page is guessed
- * from; those of this page are added
+ * @param earlier writes into `out`, from `at` on, the five whole numbers ({@link ClusterPageData.rounded})
+ * of a vertex of an earlier page: this page is guessed from some of those
  */
 export function decodeClusterPage(page: Uint8Array, stride: number, clusterCount: number, indexCount: number,
-    vertexStart: number, vertexCount: number, q: ClusterQuantization, rounded: Int32Array): ClusterPageData {
+    vertexStart: number, vertexCount: number, q: ClusterQuantization, earlier: (vertex: number, out: Int32Array, at: number) => void): ClusterPageData {
     if (page.length < SECTIONS * 4) throw new Error('ClusterMesh: a page is cut short');
     const lengths = new DataView(page.buffer, page.byteOffset, SECTIONS * 4);
     const sections: Uint8Array[] = [];
@@ -354,20 +355,28 @@ export function decodeClusterPage(page: Uint8Array, stride: number, clusterCount
     }
     if (out !== indexCount || next !== end) throw new Error('ClusterMesh: a page does not hold what its header says');
 
-    if (rounded.length < end * 5) throw new Error('ClusterMesh: a page holds more vertices than its header says');
-    unpackGuessed(positionBytes, rounded, 5, 0, vertexStart, vertexCount, 3, q.positionBits, guess);
-    unpackGuessed(uvBytes, rounded, 5, 3, vertexStart, vertexCount, 2, q.uvBits, guess);
+    // The vertices the guesses name, numbered for this page alone: those of earlier
+    // pages first, then its own.
+    const outside = new Map<number, number>();
+    for (let i = 0; i < guess.length; i++) if (guess[i] >= 0 && guess[i] < vertexStart && !outside.has(guess[i])) outside.set(guess[i], outside.size);
+    const first = outside.size;
+    const own = new Int32Array((first + vertexCount) * 5);
+    for (const [vertex, at] of outside) earlier(vertex, own, at * 5);
+    for (let i = 0; i < guess.length; i++) if (guess[i] >= 0) guess[i] = guess[i] < vertexStart ? outside.get(guess[i])! : guess[i] - vertexStart + first;
+    unpackGuessed(positionBytes, own, 5, 0, first, vertexCount, 3, q.positionBits, guess);
+    unpackGuessed(uvBytes, own, 5, 3, first, vertexCount, 2, q.uvBits, guess);
+    const rounded = own.slice(first * 5);
     const normals = new Int32Array(vertexCount * 2);
     unpackGuessed(normalBytes, normals, 2, 0, 0, vertexCount, 2, q.normalBits, null);
     const normalTop = 2 ** q.normalBits - 1;
     const vertices = new Float32Array(vertexCount * 8);
     for (let i = 0; i < vertexCount; i++) {
-        const o = i * 8, r = (vertexStart + i) * 5;
+        const o = i * 8, r = i * 5;
         for (let k = 0; k < 3; k++) vertices[o + k] = q.origin[k] + rounded[r + k] * q.step;
         octDecode(normals[i * 2], normals[i * 2 + 1], normalTop, vertices, o + 3);
         for (let k = 0; k < 2; k++) vertices[o + 6 + k] = q.uvMin[k] + rounded[r + 3 + k] * q.uvStep[k];
     }
-    return { clusters, indices, vertices };
+    return { clusters, indices, vertices, rounded };
 }
 
 async function pipe(bytes: Uint8Array, through: any): Promise<Uint8Array> {

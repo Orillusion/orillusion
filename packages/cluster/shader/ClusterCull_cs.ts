@@ -16,7 +16,8 @@
  * instance far away only reads the start of the table. The table holds the clusters that
  * are there. Of a mesh whose file is not all there, a cluster whose finer ones have not
  * arrived names their page (`want`): it is drawn whatever its error, and where that
- * error is too large the page is marked in `pages`, for the renderer to ask for.
+ * error is too large the page is marked in `pages` (1), for the renderer to ask for. The
+ * page of every cluster that is drawn is marked too (2): the others may be let go of.
  *
  * `args` holds, as 32-bit words: the clusters found (which may be more than the region
  * holds), the triangles found, the clusters drawn, the clusters drawn for want of finer ones
@@ -215,6 +216,7 @@ ${occlusion ? /*wgsl*/ `
         if (slot < settings.capacity) {
             found[slot] = Draw(i, cluster.first, cluster.triangles, settings.model);
             atomicAdd(&args[1], cluster.triangles & 0xffffu);
+            atomicOr(&pages[cluster.page], 2u);
             atomicAdd(&args[8u + 4u * settings.materials + (cluster.triangles >> 16u)], 1u);
         }
     }
@@ -242,7 +244,7 @@ ${occlusion ? /*wgsl*/ `
             // Drawn for want of finer ones that have not arrived.
             if (coarse) {
                 atomicAdd(&args[3], 1u);
-                atomicStore(&pages[cluster.want], 1u);
+                atomicOr(&pages[cluster.want], 1u);
             }
             emit(i, cluster);
         }
