@@ -16,4 +16,4 @@ Short, task-oriented pages for the parts of the engine that have no obvious star
 | [Testing](testing.md) | The test suite, screenshot baselines, smoke tests, the sample sweep |
 | [Performance baseline](performance-baseline.md) | `npm run bench`, and one machine's numbers |
 
-Upgrading from 0.9.5: see [UPGRADE_0.10.md](../UPGRADE_0.10.md).
+Upgrading from 0.9.5: see [UPGRADE_1.0.md](../UPGRADE_1.0.md).

@@ -1,4 +1,4 @@
-# Upgrading from 0.9.5 to 0.10
+# Upgrading from 0.9.5 to 1.0
 
 The full list of changes is in [CHANGELOG.md](../CHANGELOG.md). This page covers what an application has to change, and how to use what is new.
 
