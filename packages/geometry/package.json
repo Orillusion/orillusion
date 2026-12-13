@@ -1,6 +1,6 @@
 {
     "name": "@orillusion/geometry",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "author": "Orillusion",
     "description": "Orillusion Geometry Plugin",
     "main": "./dist/geometry.umd.js",

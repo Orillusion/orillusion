@@ -1,6 +1,6 @@
 {
     "name": "@orillusion/atmosphere",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "author": "Orillusion",
     "description": "Orillusion Physically Based Atmosphere Plugin",
     "main": "./dist/atmosphere.umd.js",
