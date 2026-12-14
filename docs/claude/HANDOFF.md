@@ -27,7 +27,7 @@ Windows 上：仓库的构建脚本用了 `find`、`mv`、`rm -rf`，在 Git Bas
 
 ## 1.0.0 的分支
 
-照 0.9.5 的做法，一层叠一层，都向 `dev` 开 PR，按顺序合并。六个都已推到 GitHub：
+照 0.9.5 的做法，一层叠一层，都向 `dev` 开 PR，按顺序合并。七个都已推到 GitHub：
 
 | 分支 | 内容 | PR 说明草稿 |
 | --- | --- | --- |
@@ -36,15 +36,26 @@ Windows 上：仓库的构建脚本用了 `find`、`mv`、`rm -rf`，在 Git Bas
 | `chain/20-cluster-lod` | 新包 `@orillusion/cluster`（集群 LOD）和它需要的核心钩子（再多 24 个） | `1.0.0-pr-cluster-lod.md` |
 | `chain/21-gltf-blend` | glTF 的 BLEND / MASK / OPAQUE 按 three.js、Babylon.js 的方式读；半透明物体按远近排序 | `1.0.0-pr-gltf-blend.md` |
 | `chain/22-cluster-scan` | `Sample_ClusterFile`（按 URL 打开 .oclm）；用 1000 万面的真实扫描模型验证过 | `1.0.0-pr-cluster-scan.md` |
-| `chain/23-release-prep` | glTF specular / sheen / anisotropy 按扩展规范；`require()` 可用（`.cjs`）；子包版本号；升级说明和发布清单 | `1.0.0-pr-release-prep.md` |
+| `chain/23-release-prep` | glTF specular / sheen / anisotropy 按扩展规范；`require()` 可用（`.cjs`）；子包版本号；升级说明和发布清单；Windows 上测出并修好的两处（测试工具起不来、实例化缓冲过大） | `1.0.0-pr-release-prep.md` |
+| `chain/24-flames` | 两个火焰示例做成真的火：`Sample_CandleFlame`（烛火）、`Sample_Flame`（人物着火）；修了它们背后的两个问题：粒子被放进不透明队列看不见（1.0 的回退）、粒子位移没乘帧间隔（粒子包的老问题） | 还没写 |
 
 之后的步骤见 `docs/release/1.0.0-checklist.md`（在 `chain/23-release-prep` 上）：六个 PR 合进 `dev` → 在 `dev` 上把版本改成 1.0.0 → PR `dev → main`，标题 “v1.0.0” → 合并 → 在 `main` 上打标签 `v1.0.0` → `npm publish`（要发的包和版本号在清单里）。开 PR、合并、打标签、发布都等用户说了再做。
 
-## 测试的状态（2026-12-14，`chain/23-release-prep`）
+## 测试的状态（2026-12-14，`chain/24-flames` 在 `e43c572`）
 
 在一台 Apple M3 的 MacBook Pro 上（Node 26，Electron 38）全部通过：`npm run build`、`build:test` 加体积检查（启动包 252.5 KB gzip，上限 265）、`npm test`（真 GPU，117 个文件）、`npm run test:ci`（SwiftShader，117 个文件）、`npm run test:samples`（193 个示例全部通过，`public` 已拉全）、`npm run docs`。
 
-没测过：Windows（正在一台 RTX 3060 的 Windows 11 上测）、Safari、Firefox、手机、HDR 显示器。GitHub 上的 CI 还没跑过这些分支（开 PR 时才会跑；`test` 任务限时 60 分钟，在 GitHub 的机器上够不够还不知道）。
+Windows 11、NVIDIA RTX 3060 笔记本（6 GB，D3D12，Electron 38）：`npm test` 117 个文件全部通过；示例扫描 193 个里 189 个一次通过，另外 4 个单独重跑：3 个通过（偶发的进程启动失败），`Sample_GI` 在 Windows 上要约 8 秒才出第一帧（D3D12 编译着色器），超过扫描给的 7 秒，之后画面正常。
+
+Windows 上最后一轮（最新代码）：`npm test` 117 个文件全部通过；示例扫描每个 15 秒、判定加严（GPU 设备丢失或引擎停止提交命令也算失败），193 个全部通过（其中视频示例是在那台电脑恢复网络后通过的）；193 张截图和 Mac 逐张对比，效果一致，不同的只有随机、动画类示例。Windows 首帧更慢：`Sample_GI`、`Sample_InstancedrawCall2` 要 8–10 秒。`chain/24` 的两个火焰示例在 Mac（约 90 FPS）和 Windows（约 370 FPS）上效果一致。
+
+在 Windows 上测出并修好（都在 `chain/23`）：
+- 测试工具在 Windows 上起不来：`spawn('npx')` 在 Windows 上失败，改成 `test/viteProcess.mjs` 用 Electron 自己跑 Vite。
+- `InstanceDrawComponent` 每个分组的缓冲按整个组件的物体数 × 17 申请（12-10 加实例级 GPU 剔除时引入），`Sample_InstancedrawCall2` 要约 6.8 GB，6 GB 显存的卡上设备被移除、全黑；改成按组的大小，降到 572 MB。
+
+Windows 上要注意：双显卡笔记本上 Electron 申请 `high-performance` 仍拿到核显，测试时给 `electron.exe` 加 `--force_high_performance_gpu`；npm 脚本要用 Git Bash 跑。示例扫描的“通过”只说明页面的刷新循环在走，GPU 报错和设备丢失它看不出来（`Sample_InstancedrawCall2` 全黑时也判了通过），以后可以改进。
+
+没测过：Windows 上的 Chrome 本身、Safari、Firefox、手机、HDR 显示器。GitHub 上的 CI 还没跑过这些分支（开 PR 时才会跑；`test` 任务限时 60 分钟，在 GitHub 的机器上够不够还不知道）。
 
 ## 用户已经定了的（2026-12-14）
 
