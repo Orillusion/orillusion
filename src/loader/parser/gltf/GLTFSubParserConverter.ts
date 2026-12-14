@@ -651,11 +651,15 @@ export class GLTFSubParserConverter {
                 let physicMaterial = (newMat = this.applyMaterialExtensions(gltfMat, newMat));
                 if (`enableBlend` in gltfMat) {
                     if (gltfMat[`enableBlend`]) {
-                        let defines = gltfMat.defines;
-                        if (defines?.includes('ALPHA_BLEND')) {
-                            physicMaterial.blendMode = BlendMode.ALPHA;
+                        // alphaMode BLEND: blended in the transparent queue without writing
+                        // depth, so what is behind shows through (three.js and Babylon.js load
+                        // it the same way); the transparent queue is drawn far to near.
+                        if (physicMaterial instanceof LitMaterial) {
+                            physicMaterial.alphaMode = 'BLEND';
                         } else {
                             physicMaterial.blendMode = BlendMode.NORMAL;
+                            physicMaterial.transparent = true;
+                            physicMaterial.depthWriteEnabled = false;
                         }
                         physicMaterial.castShadow = false;
                     } else {

@@ -99,6 +99,13 @@ export class RenderNode extends ComponentBase {
     /** @internal Bumped whenever a node asks for its passes to be prepared again (see {@link preInit}). */
     public static passInitVersion: number = 0;
     public isRenderOrderChange?: boolean;
+    /**
+     * Whether this renderer, when it is among the transparent ones, is drawn in its turn by
+     * distance: blended renderers of equal {@link renderOrder} are drawn from far to near
+     * (the centre of their bound, from the view's camera), sorted again every frame. Left
+     * unset it is on; `false` keeps the renderer to its render order and the order it was
+     * added in.
+     */
     public needSortOnCameraZ?: boolean;
     protected _octreeBinder: { octree: Octree, entity: OctreeEntity };
 

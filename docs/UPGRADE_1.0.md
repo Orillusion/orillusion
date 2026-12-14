@@ -29,6 +29,18 @@ Applications that load the single-file builds (`dist/orillusion.es.js`, `dist/or
 
 The environment cube map is bound once, as `envMap` / `envMapSampler`. The second binding, `prefilterMap`, always held the same texture and is gone; sample `envMap` instead.
 
+### Blended glTF materials and the order of transparent renderers
+
+glTF materials with `alphaMode: BLEND` no longer write depth, as in three.js and Babylon.js: a blended surface no longer hides another blended surface behind it (glass behind glass, hair cards, leaves). They are set up with `LitMaterial.alphaMode = 'BLEND'`, the same as a material made in code.
+
+Blended renderers of equal `renderOrder` are now drawn from far to near, measured from the view's camera at the centre of their bound, and sorted again every frame. A renderer that has to keep its place among equal orders (stacked sprites drawn in the order they were added, for example) sets
+
+```ts
+renderer.needSortOnCameraZ = false;
+```
+
+An explicit `renderOrder` still comes first. A material that should write depth while blended sets `material.depthWriteEnabled = true` after loading.
+
 ## What is new
 
 ### KTX2 textures

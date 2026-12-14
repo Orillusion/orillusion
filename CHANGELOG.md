@@ -94,6 +94,8 @@
 * **shader:** `EnvMap_frag` declares one environment cube map, `envMap`; the second binding `prefilterMap` always held the same texture and is gone. Custom shaders that include `EnvMap_frag` sample `envMap` / `envMapSampler` instead
 * **post:** removed the legacy `SSGIPost`, which produced no picture; use `SSGIPost2`
 * **post:** removed the empty, never-built `@orillusion/post` package (`packages/post`); post effects live in `@orillusion/core`
+* **gltf:** a material with `alphaMode: BLEND` is loaded as three.js and Babylon.js load it: `LitMaterial.alphaMode = 'BLEND'`, blended in the transparent queue without writing depth (it wrote depth, so a blended surface hid the blended ones drawn after it, such as glass behind glass)
+* **render:** blended renderers of equal `renderOrder` are drawn from far to near (the centre of their bound, from the view's camera), sorted again every frame; `renderer.needSortOnCameraZ = false` keeps a renderer to its order. They used to be drawn in the order they were added unless `needSortOnCameraZ` was set
 
 
 

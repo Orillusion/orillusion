@@ -11,7 +11,6 @@ import { GeometryBase } from '../../../core/geometry/GeometryBase';
 import { Octree } from '../../../core/tree/octree/Octree';
 import { Vector3 } from '../../../math/Vector3';
 import { Time } from '../../../util/Time';
-import { zSorterUtil } from '../../../util/ZSorterUtil';
 import { BatchModeUtil, BatchMode } from '../config/BatchMode';
 import { VisibleLayer } from '../config/VisibleLayer';
 import { Probe } from '../passRenderer/ddgi/Probe';
@@ -337,10 +336,16 @@ export class EntityCollect {
         if (!renderList)
             return;
 
+        // Blended surfaces are drawn from far to near, as three.js and Babylon.js do, so what
+        // is behind shows through what is in front. The distances change when the camera or
+        // the objects move, so the list is sorted again in every new frame (once per frame,
+        // however many passes ask for it). A renderer sets `needSortOnCameraZ = false` to keep
+        // to its render order alone.
+        const resort = this._depthSortFrame.get(scene) !== Time.frame;
         let needSort = false;
         let allWeighted = true;
         for (const renderNode of renderList) {
-            if (renderNode.isRenderOrderChange || renderNode.needSortOnCameraZ) {
+            if (renderNode.isRenderOrderChange || (resort && renderNode.needSortOnCameraZ !== false)) {
                 needSort = true;
             }
             // WBOIT (oitMode='weighted') is order-independent — its
@@ -372,8 +377,8 @@ export class EntityCollect {
         if (needSort) {
             for (const renderNode of renderList) {
                 let __renderOrder = renderNode.renderOrder;
-                if (renderNode.needSortOnCameraZ) {
-                    let cameraDepth = zSorterUtil.worldToCameraDepth(renderNode.object3D);
+                if (renderNode.needSortOnCameraZ !== false) {
+                    let cameraDepth = this.cameraDepthOf(renderNode);
                     cameraDepth = 1 - Math.max(0, Math.min(1, cameraDepth));//clamp to [0, 1]
                     __renderOrder += cameraDepth;
                 }
@@ -384,8 +389,33 @@ export class EntityCollect {
             renderList.sort((a: RenderNode, b: RenderNode) => {
                 return a['__renderOrder'] - b['__renderOrder'];
             });
+            this._depthSortFrame.set(scene, Time.frame);
         }
         return this;
+    }
+
+    private _depthSortFrame = new WeakMap<Scene3D, number>();
+    private _depthSortPoint = new Vector3();
+    private _depthSortScreen = new Vector3();
+
+    /**
+     * Where a renderer is in the depth range of its view's camera (0 near, 1 far), taken at
+     * the centre of what it draws: its world bound when it has a geometry, as three.js and
+     * Babylon.js take it, its object's origin otherwise. A model's parts often share one
+     * origin while sitting apart.
+     */
+    private cameraDepthOf(node: RenderNode): number {
+        const object = node.object3D;
+        const camera = object.transform.view3D?.camera;
+        if (!camera) return 0;
+        const point = this._depthSortPoint;
+        const center = node.geometry ? object.bound?.center : undefined;
+        if (center && Number.isFinite(center.x) && Number.isFinite(center.y) && Number.isFinite(center.z)) {
+            point.copy(center);
+        } else {
+            point.copy(object.transform.worldPosition);
+        }
+        return camera.worldToScreenPoint(point, this._depthSortScreen).z;
     }
 
 

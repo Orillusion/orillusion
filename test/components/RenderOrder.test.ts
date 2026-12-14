@@ -81,6 +81,39 @@ await test('transparent renderers are drawn by their order, equal ones as they w
     for (const each of made) each.object3D.destroy();
 })
 
+const at = (renderer: MeshRenderer, z: number) => { renderer.object3D.z = z; return renderer; };
+const transparentNames = () => EntityCollect.instance.getRenderNodes(scene, camera).transparentList.map(node => node.object3D.name).join('');
+
+await test('blended renderers of equal order are drawn from far to near, as the camera sees them now', async () => {
+    // added near to far; the camera is at z = 20 looking towards -z
+    const made = [at(add(true, undefined, 'n'), 5), at(add(true, undefined, 'm'), 0), at(add(true, undefined, 'f'), -5)];
+    await settle(engine, 3);
+    expect(transparentNames()).tobe('fmn');
+    // from the other side the order turns round, without anything else changing
+    camera.lookAt(new Vector3(0, 0, -20), new Vector3(0, 0, 0));
+    await settle(engine, 2);
+    expect(transparentNames()).tobe('nmf');
+    // a renderer moving is noticed too
+    made[0].object3D.z = -10;
+    await settle(engine, 2);
+    expect(transparentNames()).tobe('mfn');
+    camera.lookAt(new Vector3(0, 0, 20), new Vector3(0, 0, 0));
+    await settle(engine, 2);
+    // the render order still comes first
+    made[0].renderOrder = 3001;
+    await settle(engine, 2);
+    expect(transparentNames()).tobe('fmn');
+    for (const each of made) each.object3D.destroy();
+})
+
+await test('a renderer with needSortOnCameraZ = false keeps to the order it was added in', async () => {
+    const made = [at(add(true, undefined, 'n'), 5), at(add(true, undefined, 'm'), 0), at(add(true, undefined, 'f'), -5)];
+    for (const each of made) each.needSortOnCameraZ = false;
+    await settle(engine, 3);
+    expect(transparentNames()).tobe('nmf');
+    for (const each of made) each.object3D.destroy();
+})
+
 await test('opaque renderers too, once one has an order', async () => {
     const made = [add(false, undefined, 'a'), add(false, undefined, 'b'), add(false, undefined, 'c')];
     await settle(engine, 3);
