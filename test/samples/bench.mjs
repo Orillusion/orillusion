@@ -11,7 +11,7 @@
 // limit is off, so a scene lighter than the display's refresh still shows its own time.
 // Numbers are for one machine: compare runs on the same one, in the same state.
 import { app, BrowserWindow, session } from 'electron/main'
-import { spawn } from 'child_process'
+import { startVite, stopVite } from '../viteProcess.mjs'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
@@ -98,7 +98,7 @@ async function run() {
 
 let vite
 app.whenReady().then(() => {
-    vite = spawn('npx', ['vite', '--port', PORT, '--strictPort'], { detached: true, cwd: ROOT })
+    vite = startVite(PORT, ROOT)
     let started = false
     vite.stdout.on('data', data => {
         if (!started && data.toString().match(/vite.*.ready/i)) { started = true; run() }
@@ -108,6 +108,6 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { /* windows are replaced; the run ends through close() */ })
 
 function close(code) {
-    try { if (vite?.pid) process.kill(-vite.pid) } catch (e) { /* group already gone */ }
+    stopVite(vite)
     app.exit(code)
 }

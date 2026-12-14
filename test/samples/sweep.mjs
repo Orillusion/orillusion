@@ -15,7 +15,7 @@
 // have is listed but does not fail the sweep, and neither do the samples in known.json, which
 // names what is wrong with each.
 import { app, BrowserWindow, session } from 'electron/main'
-import { spawn } from 'child_process'
+import { startVite, stopVite } from '../viteProcess.mjs'
 import { readdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
@@ -139,7 +139,7 @@ app.whenReady().then(() => {
         mkdirSync(join(ROOT, 'test/samples'), { recursive: true })
         copyFileSync(join(__dirname, 'sample.html'), join(ROOT, PAGE))
     }
-    vite = spawn('npx', ['vite', '--port', PORT, '--strictPort'], { detached: true, cwd: ROOT })
+    vite = startVite(PORT, ROOT)
     let started = false
     vite.stdout.on('data', data => {
         if (!started && data.toString().match(/vite.*.ready/i)) {
@@ -156,8 +156,6 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { /* the sweep replaces windows; it ends through close() */ })
 
 function close(code) {
-    try {
-        if (vite?.pid) process.kill(-vite.pid)
-    } catch (e) { /* group already gone */ }
+    stopVite(vite)
     process.exit(code)
 }

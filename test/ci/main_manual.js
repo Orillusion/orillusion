@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron/main'
 import { join } from 'path'
-import { spawn } from 'child_process'
+import { startVite, stopVite } from '../viteProcess.mjs'
 import { fileURLToPath } from 'url';
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 
@@ -47,7 +47,7 @@ const createWindow = async ()=>{
 
 let vite
 app.whenReady().then(() => {
-    vite = spawn('npx', ['vite', '--port', '4000', '--strictPort'], {detached: true})
+    vite = startVite(4000)
     vite.stdout.on('data', data=>{
         console.log(`\x1b[32m${data.toString()}\x1b[0m`)
         if(data.toString().match(/vite.*.ready/i)){
@@ -63,6 +63,5 @@ app.on('window-all-closed', () => {
     app.quit()
 })
 app.on('before-quit',()=>{
-    if(vite)
-        process.kill(-vite.pid)
+    stopVite(vite)
 })

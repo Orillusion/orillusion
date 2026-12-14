@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron/main'
 import { join } from 'path'
-import { spawn } from 'child_process'
+import { startVite, stopVite } from '../viteProcess.mjs'
 import { fileURLToPath } from 'url';
 import { mkdirSync, writeFileSync } from 'fs'
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -73,7 +73,7 @@ const createWindow = async ()=>{
 
 let vite
 app.whenReady().then(() => {
-    vite = spawn('npx', ['vite', '--port', '4000', '--strictPort'], {detached: true})
+    vite = startVite(4000)
     vite.stdout.on('data', data=>{
         console.log(`\x1b[32m${data.toString()}\x1b[0m`)
         if(data.toString().match(/vite.*.ready/i)){
@@ -94,9 +94,7 @@ app.on('window-all-closed', () => {
     app.quit()
 })
 app.on('before-quit',()=>{
-    try {
-        if(vite?.pid) process.kill(-vite.pid)
-    } catch (e) { /* group already gone */ }
+    stopVite(vite)
 })
 
 let closing = false
@@ -108,10 +106,6 @@ function close(code = 1){
     if (closing) return
     closing = true
     console.log('Close Electron & Vite', vite?.pid)
-    try {
-        if (vite?.pid) process.kill(-vite.pid)
-    } catch (e) {
-        if (e.code !== 'ESRCH' && e.code !== 'EPERM') console.error(e)
-    }
+    stopVite(vite)
     process.exit(code)
 }
