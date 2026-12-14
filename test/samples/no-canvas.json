@@ -1,3 +1,4 @@
 {
-    "./benchmark/Sample_Matrix.ts": "a benchmark of the matrix pool that prints its timings to the page"
+    "./benchmark/Sample_Matrix.ts": "a benchmark of the matrix pool that prints its timings to the page",
+    "./benchmark/Sample_ClusterFile.ts": "opens a cluster mesh file given with ?url=; without one it only says so"
 }
