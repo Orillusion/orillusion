@@ -124,7 +124,10 @@ export class RenderNode extends ComponentBase {
 
 
     public init(param?: any) {
-        this._applyRenderOrder(0);
+        // A subclass may have set its order in its constructor, which runs before this
+        // (ParticleSystem: 3001, among the transparent ones). That order is the renderer's
+        // own and stays; zeroing it here left particles in the opaque list, unseen.
+        if (!this._renderOrderUserSet) this._applyRenderOrder(0);
         // Don't reset rendererMask here — the default initializer
         // (`_rendererMask = RendererMask.Default`) already covers fresh
         // instances, and subclass constructors (e.g. SkinnedMeshRenderer2

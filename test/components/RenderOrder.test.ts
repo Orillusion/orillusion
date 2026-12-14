@@ -114,6 +114,23 @@ await test('a renderer with needSortOnCameraZ = false keeps to the order it was 
     for (const each of made) each.object3D.destroy();
 })
 
+await test('an order a renderer sets in its constructor survives its initialisation', async () => {
+    // As ParticleSystem does (3001): the component's init runs after the constructor.
+    class Ordered extends MeshRenderer {
+        constructor() { super(); this.renderOrder = 3001; }
+    }
+    const object = new Object3D();
+    object.name = 'ordered';
+    const renderer = object.addComponent(Ordered);
+    renderer.geometry = new BoxGeometry(1, 1, 1);
+    renderer.material = material(true);
+    scene.addChild(object);
+    await settle(engine, 3);
+    expect(renderer.renderOrder).tobe(3001);
+    expect(EntityCollect.instance.getRenderNodes(scene, camera).transparentList.includes(renderer)).tobe(true);
+    object.destroy();
+})
+
 await test('opaque renderers too, once one has an order', async () => {
     const made = [add(false, undefined, 'a'), add(false, undefined, 'b'), add(false, undefined, 'c')];
     await settle(engine, 3);

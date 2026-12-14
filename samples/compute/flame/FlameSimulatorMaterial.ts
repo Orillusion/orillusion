@@ -1,4 +1,4 @@
-import { Color, Material, RenderShaderPass, Shader, ShaderLib, Texture, Vector4 } from '@orillusion/core';
+import { BlendMode, Color, Material, RenderShaderPass, Shader, ShaderLib, Texture, Vector4 } from '@orillusion/core';
 import { FlameRenderShader } from './FlameRenderShader';
 
 export class FlameSimulatorMaterial extends Material {
@@ -25,8 +25,12 @@ export class FlameSimulatorMaterial extends Material {
         shaderState.useLight = false;
 
         this.shader = shader;
-        
-        // this.transparent = true ;
+
+        // Fire gives light: each particle adds to what is behind it, so the order they are
+        // drawn in does not matter, and none of them hides another.
+        this.blendMode = BlendMode.ADD;
+        this.depthWriteEnabled = false;
+        this.transparent = true;
     }
 
     public set baseMap(value: Texture) {

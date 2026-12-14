@@ -27,6 +27,7 @@
 
 ### Bug Fixes
 
+* **particle:** particles move by their velocity and gravity times the frame's time; they used to add, in every frame, the displacement since their birth, so they flew off the further the higher the frame rate (`@orillusion/particle`)
 * **build:** `require('@orillusion/core')` loads the UMD build: it is `dist/orillusion.umd.cjs` (Node took `dist/orillusion.umd.js` in a `"type": "module"` package for an ES module)
 * **render:** an object removed from the scene is drawn again when it is added back
 * **render:** a `renderOrder` set by the application is kept when the object joins a scene and when its materials change (it was replaced by the order the materials ask for); renderers of equal order are drawn in the order they were added (the comparator shuffled them); opaque renderers are sorted by their order when one changes

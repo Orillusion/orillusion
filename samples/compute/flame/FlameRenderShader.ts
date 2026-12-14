@@ -51,6 +51,11 @@ export let FlameRenderShader = /* wgsl */ `
 
         // wPosition *= particleGlobalData.particles_Radius;
 
+        // life left: 1 when the particle leaves the body, 0 when it dies (0.7 s later)
+        let life = clamp(particlePos.w / 0.7, 0.0, 1.0);
+        // flames narrow as they rise: a particle shrinks as it ages
+        wPosition *= 0.35 + 0.65 * life;
+
         var v_mat4:mat4x4<f32> = calcBillboard(particlePos.xyz, worldMatrix);
         wPosition = ( v_mat4 * vec4(wPosition,1.0) ).xyz;
 
@@ -73,17 +78,22 @@ export let FlameRenderShader = /* wgsl */ `
         ORI_VertexOut.member = clipPosition;
             
         //ORI_VertexOut.fragCoord = normalize(vertex.position.xy) + vec2<f32>(0.5, 0.5);
-        let lifetime = clamp(particlePos.w + 0.2, 0.0, 1.0);
-
-        let beginColor = vec3<f32>(0.0, 1.0, 0.0);
-        let endColor = vec3<f32>(0.0, 0.0, 0.0);
-        let finalColor = beginColor + (endColor - beginColor) * (1.0 - lifetime);
-        ORI_VertexOut.varying_Color = vec4<f32>(finalColor, 1.0);
+        // white-yellow at the body, orange, then dark red, fading out at the top
+        let hot = vec3<f32>(1.0, 0.88, 0.55);
+        let orange = vec3<f32>(1.0, 0.45, 0.08);
+        let ember = vec3<f32>(0.55, 0.06, 0.01);
+        var fire = mix(orange, hot, smoothstep(0.75, 1.0, life));
+        fire = mix(ember, fire, smoothstep(0.0, 0.6, life));
+        let strength = smoothstep(0.0, 0.35, life) * 0.45;
+        ORI_VertexOut.varying_Color = vec4<f32>(fire * strength, 1.0);
         return ORI_VertexOut;
     }
 
     fn frag() {
-        let color = ORI_VertexVarying.vColor;
-        ORI_ShadingInput.BaseColor = color;
+        // a soft round spot rather than a square: added on top of what is behind
+        let d = length(ORI_VertexVarying.fragUV0.xy - vec2<f32>(0.5)) * 2.0;
+        let spot = pow(clamp(1.0 - d, 0.0, 1.0), 1.5);
+        let color = ORI_VertexVarying.vColor.rgb * spot;
+        ORI_ShadingInput.BaseColor = vec4<f32>(color, spot);
         UnLit();
     }`

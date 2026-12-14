@@ -86,10 +86,12 @@ export let ParticleComputeShader = /* wgsl */ `
     particles[index].hide = visible;
   }
 
+  // Both steps move the particle by what it covers in this frame, velocity times the frame's
+  // time: the start velocity, and gravity's pull for as long as the particle has lived. They
+  // used to add a displacement measured from the particle's birth in every frame, so a
+  // particle went further the higher the frame rate (and much too far at any).
   fn gravity(time:f32) -> vec4<f32> {
-    // let t: f32 = time * time;
-    // return 0.5 * vec4<f32>(globalData.gravity, 1.0) * t * ( 1.0 - (globalData.spaceDamping * 0.002) );
-    return 0.5 * vec4<f32>(globalData.gravity, 1.0) * time * ( 1.0 - (globalData.spaceDamping * 0.002) );
+    return vec4<f32>(globalData.gravity, 0.0) * time * globalData.timeDelta * ( 1.0 - (globalData.spaceDamping * 0.002) );
   }
 
   fn calculationForce(time:f32) -> vec4<f32> {
@@ -97,8 +99,7 @@ export let ParticleComputeShader = /* wgsl */ `
     localForce = localForce * ( 1.0 - (globalData.spaceDamping * 0.002) );
 
     particles[index].vForce_Pos = localForce;
-    let t: f32 = time * time;
-    return localForce * t;
+    return vec4<f32>(localForce.xyz, 0.0) * globalData.timeDelta;
   }
 
   fn calculationOverLifeSize(time:f32) {

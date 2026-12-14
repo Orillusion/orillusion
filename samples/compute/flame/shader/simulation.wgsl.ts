@@ -152,7 +152,9 @@ export class Simulation {
         var noiseVelocity = vec3(zNoisePotentialDerivatives[1] - yNoisePotentialDerivatives[2], 
                                   xNoisePotentialDerivatives[2] - zNoisePotentialDerivatives[0],
                                   yNoisePotentialDerivatives[0] - xNoisePotentialDerivatives[1]) * 0.075 * scalein;
-        var velocity = vec3(-3.0, 0.0, 0.5);
+        // Hot gas rises: up the model's z axis, which is the world's up for the figure as
+        // it stands (rotated -90 degrees about x). The noise above makes it lick and curl.
+        var velocity = vec3(0.0, 0.0, 2.2);
         var totalVelocity = velocity + noiseVelocity;
         var oldLifetime = position[index][3];
         if (oldLifetime > 0.55000000) {
