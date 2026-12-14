@@ -84,29 +84,36 @@ export class InstanceDrawComponent extends RenderNode {
             }
 
             if (!this._keyRenderGroup.has(key)) {
-                // A group that comes back after a regrouping (a material variant
-                // selected again) takes its buffer back instead of a new one.
-                let matrixBuffer = this._buffers.get(key);
-                // Unless the group has grown past what that buffer holds.
-                // (It is let go, not destroyed: bind groups of the frame in flight still name it.)
-                if (matrixBuffer && matrixBuffer.memory.shareDataBuffer.byteLength < meshRenders.length * (1 + this._cullCameras) * 4) {
-                    matrixBuffer = null;
-                }
-                if (!matrixBuffer) {
-                    // The instances, and after them a region for every camera the group can be
-                    // culled for on the GPU in one frame (see gpuCullInstances).
-                    matrixBuffer = new StorageGPUBuffer(meshRenders.length * (1 + this._cullCameras));
-                    matrixBuffer.visibility = GPUShaderStage.VERTEX;
-                    this._buffers.set(key, matrixBuffer);
-                }
                 this._keyRenderGroup.set(key, [mr]);
-                this._keyBufferGroup.set(key, matrixBuffer);
                 this._keyIdsGroup.set(key, [mr.transform.worldMatrix.index]);
             } else {
                 this._keyRenderGroup.get(key).push(mr);
                 this._keyIdsGroup.get(key).push(mr.transform.worldMatrix.index);
             }
         }
+
+        // A buffer per group, as large as the group: its instances, and after them a region
+        // for every camera the group can be culled for on the GPU in one frame (see
+        // gpuCullInstances). Sized by every renderer under the component instead, a thousand
+        // groups of a hundred thousand instances asked for gigabytes and the device was lost
+        // where video memory is smaller (6 GB).
+        this._keyRenderGroup.forEach((renderers, key) => {
+            const words = renderers.length * (1 + this._cullCameras);
+            // A group that comes back after a regrouping (a material variant selected again)
+            // takes its buffer back instead of a new one, unless it has grown past what that
+            // buffer holds. (That one is let go, not destroyed: bind groups of the frame in
+            // flight still name it.)
+            let matrixBuffer = this._buffers.get(key);
+            if (matrixBuffer && matrixBuffer.memory.shareDataBuffer.byteLength < words * 4) {
+                matrixBuffer = null;
+            }
+            if (!matrixBuffer) {
+                matrixBuffer = new StorageGPUBuffer(words);
+                matrixBuffer.visibility = GPUShaderStage.VERTEX;
+                this._buffers.set(key, matrixBuffer);
+            }
+            this._keyBufferGroup.set(key, matrixBuffer);
+        });
 
         this._keyBufferGroup.forEach((v, k) => {
             let ids = this._keyIdsGroup.get(k);

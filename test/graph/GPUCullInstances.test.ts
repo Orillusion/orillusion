@@ -165,6 +165,42 @@ await test('a scene that holds nothing but an instanced group renders with GPU c
     }
 })
 
-on?.engine.dispose();
+await test('each group of instances gets a buffer for its own instances, not for all of them', async () => {
+    on?.engine.dispose();
+    const engine = await createVisualEngine({ render: { gpuCull: true } });
+    try {
+        const scene = new Scene3D();
+        const camera = CameraUtil.createCamera3DObject(scene, 'camera');
+        camera.perspective(50, 320 / 180, 0.1, 300);
+        camera.lookAt(new Vector3(0, 10, 40), new Vector3(0, 0, 0));
+        const view = new View3D();
+        view.scene = scene; view.camera = camera;
+        const root = new Object3D();
+        const geometry = new BoxGeometry(1, 1, 1);
+        const groups = 10, each = 50;
+        for (let m = 0; m < groups; m++) {
+            const material = new LitMaterial(engine.context3D);
+            material.baseColor = new Color(m / groups, 0.5, 0.5, 1);
+            for (let i = 0; i < each; i++) {
+                const o = new Object3D();
+                const mr = o.addComponent(MeshRenderer);
+                mr.geometry = geometry; mr.material = material;
+                o.x = (m - groups / 2) * 3; o.z = (i - each / 2) * 1.5;
+                root.addChild(o);
+            }
+        }
+        scene.addChild(root);
+        const group = root.addComponent(InstanceDrawComponent);
+        engine.startRenderView(view);
+        await settle(engine, 4);
+        const buffers: any[] = [...(group as any)._keyBufferGroup.values()];
+        expect(buffers.length).tobe(groups);
+        const words = each * (1 + InstanceDrawComponent.CULL_CAMERAS);
+        // One buffer per group, sized for its 50 instances (the 500 of the component would be ten times as much).
+        for (const b of buffers) expect(b.memory.shareDataBuffer.byteLength >= words * 4 && b.memory.shareDataBuffer.byteLength < words * 4 * 2).tobe(true);
+    } finally {
+        engine.dispose();
+    }
+})
 
 setTimeout(end, 500)
