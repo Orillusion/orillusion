@@ -82,7 +82,7 @@ async function sweep() {
         let state = null
         if (loaded === true) {
             await sleep(SECONDS * 1000)
-            const read = `(async () => { const a = __frames; await new Promise(r => setTimeout(r, 1000)); return { frames: __frames, last: __frames - a, errors: __errors, canvas: !!document.querySelector('canvas') } })()`
+            const read = `(async () => { const a = __frames, s = window.__submits; await new Promise(r => setTimeout(r, 1000)); return { frames: __frames, last: __frames - a, submits: window.__submits, lastSubmits: s === undefined ? null : window.__submits - s, errors: __errors, canvas: !!document.querySelector('canvas') } })()`
             state = gone ? null : await within(win.webContents.executeJavaScript(read).catch(e => null), 15000, null)
         }
         // SAMPLE_SHOTS=<dir>: keep a picture of each sample and say how much there is to see in it
@@ -111,6 +111,8 @@ async function sweep() {
         else if (state && !NO_CANVAS[target]) {
             if (!state.canvas) errors.push('no canvas')
             if (state.last === 0) errors.push(`no frame in the last second (${state.frames} before)`)
+            // animation frames go on when the engine has stopped (a lost device, a stalled loop)
+            else if (state.lastSubmits === 0) errors.push(`no GPU work in the last second (${state.submits} submits before)`)
         }
         results[target] = errors
         const assetOnly = errors.length > 0 && missing.length > 0 && errors.every(e => e.startsWith('asset ') || /status 404|could not be decoded|cannot be decoded|no supported source|no frame in the last second|is not valid JSON|invalid GLB/.test(e))

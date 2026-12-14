@@ -77,7 +77,9 @@ const tonemapPost = (): any => (engine.getRenderJob(view) as any)?.graph?.getPas
 /** Width and height (px) of the region brighter than half the peak, measured through the brightest pixel. */
 async function highlight(strength: number, rotation: number): Promise<{ w: number; h: number; peak: number }> {
     mat.anisotropyRotation = rotation; mat.anisotropy = strength;
-    await frames();
+    // Switching USE_ANISOTROPY rebuilds the pipeline; on D3D12 the first frames after it
+    // can still show the old one, and the whole suite on Windows read a stale picture once.
+    await frames(4);
     const t: GPUTexture = tonemapPost().renderTexture.getGPUTexture();
     const img = await readRegionRGBA16F(engine.context3D.device, t, 0, 0, t.width, t.height);
     let peak = -1, px = 0, py = 0;

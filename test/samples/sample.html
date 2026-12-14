@@ -21,6 +21,12 @@
             GPUAdapter.prototype.requestDevice = async function (...a) {
                 const device = await requestDevice.apply(this, a)
                 device.addEventListener('uncapturederror', e => note('gpu: ' + e.error.message))
+                // a lost device leaves the page running and the canvas blank: say so
+                device.lost.then(info => { if (info.reason !== 'destroyed') note('device lost: ' + info.message) })
+                // command buffers handed to the GPU, so the sweep sees the engine still drawing
+                window.__submits = window.__submits || 0
+                const submit = device.queue.submit.bind(device.queue)
+                device.queue.submit = buffers => { window.__submits++; return submit(buffers) }
                 return device
             }
         }
