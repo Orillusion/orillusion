@@ -9,14 +9,14 @@ import { LitMaterial } from '../../../../materials/LitMaterial';
 export class KHR_materials_anisotropy {
     /**
      * Applies `anisotropyStrength` and `anisotropyRotation` and binds the
-     * `anisotropyTexture` (rg direction, b strength) when present. A texture
-     * without a strength factor uses strength 1 so the texture drives it.
+     * `anisotropyTexture` (rg direction, b strength) when present. A strength the
+     * file leaves out is the extension's default, 0, also next to a texture.
      */
     public static apply(gltf: any, dmaterial: any, tMaterial: any) {
         const ext = dmaterial.extensions?.[`KHR_materials_anisotropy`];
         if (!ext) return;
         const mat = tMaterial as LitMaterial;
-        dmaterial.anisotropyStrength = typeof ext.anisotropyStrength === 'number' ? ext.anisotropyStrength : (dmaterial.anisotropyTextureResolved ? 1 : 0);
+        dmaterial.anisotropyStrength = typeof ext.anisotropyStrength === 'number' ? ext.anisotropyStrength : 0;
         dmaterial.anisotropyRotation = typeof ext.anisotropyRotation === 'number' ? ext.anisotropyRotation : 0;
         mat.anisotropyRotation = dmaterial.anisotropyRotation;
         mat.anisotropy = dmaterial.anisotropyStrength;

@@ -4,18 +4,18 @@
     "author": "Orillusion",
     "description": "Orillusion WebGPU Engine",
     "type": "module",
-    "main": "./dist/orillusion.umd.js",
+    "main": "./dist/orillusion.umd.cjs",
     "module": "./dist/es/index.js",
     "exports": {
         ".": {
             "types": "./dist/types/index.d.ts",
             "import": "./dist/es/index.js",
-            "require": "./dist/orillusion.umd.js"
+            "require": "./dist/orillusion.umd.cjs"
         },
         "./dev": {
             "types": "./dist/types/index.d.ts",
             "import": "./dist/orillusion.es.max.js",
-            "require": "./dist/orillusion.umd.max.js"
+            "require": "./dist/orillusion.umd.max.cjs"
         },
         "./dist/*": "./dist/*"
     },

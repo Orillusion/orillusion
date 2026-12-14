@@ -27,6 +27,7 @@
 
 ### Bug Fixes
 
+* **build:** `require('@orillusion/core')` loads the UMD build: it is `dist/orillusion.umd.cjs` (Node took `dist/orillusion.umd.js` in a `"type": "module"` package for an ES module)
 * **render:** an object removed from the scene is drawn again when it is added back
 * **render:** a `renderOrder` set by the application is kept when the object joins a scene and when its materials change (it was replaced by the order the materials ask for); renderers of equal order are drawn in the order they were added (the comparator shuffled them); opaque renderers are sorted by their order when one changes
 * **material:** `blendMode` and `transparent` set on a material that is already on a renderer move the renderer to the transparent ones (and `blendMode` back to none takes it back)
@@ -98,6 +99,8 @@
 * **gltf:** `alphaMode: MASK` is loaded as an opaque material with its alpha cut at `alphaCutoff` (`LitMaterial.alphaMode = 'MASK'`), as three.js and Babylon.js load it; it was blended in the transparent queue, and the cut was never switched on
 * **gltf:** an `OPAQUE` material stays opaque when the alpha of its base colour is below 1, as glTF 2.0 says; it was turned into a blended one
 * **gltf:** a blended material with an emissive colour stays blended; it was switched to additive blending
+* **gltf:** `KHR_materials_specular` weighs the reflectance of dielectrics, head-on and at grazing angles, under every light, and leaves metals alone, as the extension defines it; it used to scale the environment's reflection only, metals included (the `USE_KHR_SPECULAR` define; the engine's own specular intensity is unchanged)
+* **gltf:** `KHR_materials_sheen` and `KHR_materials_anisotropy` take the extension's default factor, 0, when the file gives a texture without one (it was 1)
 * **render:** blended renderers of equal `renderOrder` are drawn from far to near (the centre of their bound, from the view's camera), sorted again every frame; `renderer.needSortOnCameraZ = false` keeps a renderer to its order. They used to be drawn in the order they were added unless `needSortOnCameraZ` was set
 
 

@@ -19,6 +19,23 @@ Four things are no longer set up behind the application's back:
 
 Applications that load the single-file builds (`dist/orillusion.es.js`, `dist/orillusion.umd.js`, a `<script>` tag or an import map) are not affected.
 
+`require('@orillusion/core')` works now: it gets `dist/orillusion.umd.cjs`, the UMD build under a name Node reads as CommonJS (the package is `"type": "module"`, so the `.js` file was taken for an ES module and failed).
+
+### Packages to update with the core
+
+Install these together with `@orillusion/core` 1.0.0:
+
+| Package | Version | Why |
+| --- | --- | --- |
+| `@orillusion/geometry` | 0.3.1 | 0.3.0's grass shader samples `prefilterMap`, which is gone (see below): it does not compile against 1.0 |
+| `@orillusion/atmosphere` | 0.1.1 | its lookup tables were read upside down |
+| `@orillusion/particle` | 0.3.0 | textures decoded from sRGB as elsewhere |
+| `@orillusion/media-extention` | 0.4.1 | the same for video |
+| `@orillusion/graphic` | 0.4.0 | an `exports` map |
+| `@orillusion/physics-rapier` | 0.2.0 | Rapier 0.19, `Physics.stepCount` |
+
+New: `@orillusion/inspector` 0.1.0 and `@orillusion/cluster` 0.1.0, both for core 1.0.0 and later.
+
 ### Removed exports
 
 `DeferredRendererJob`, `VoxelConeTracingGI`, `GPUParticleSystem` and `SkinMaterial` were skeletons without a working implementation. Use `RendererJob` with `graph.add(...)`, `@orillusion/particle`, and `LitMaterial` instead. The empty `@orillusion/post` package is gone; post effects are part of `@orillusion/core`.
@@ -46,6 +63,18 @@ renderer.needSortOnCameraZ = false;
 ```
 
 An explicit `renderOrder` still comes first. A material that should write depth while blended sets `material.depthWriteEnabled = true` after loading.
+
+### glTF material extensions as they are defined
+
+* `KHR_materials_specular`: the weight (`specularFactor` times the alpha of `specularTexture`) scales the reflectance of dielectrics, head-on and at grazing angles, under every light; metals keep theirs. It used to scale only the reflection of the environment, metals included. Such materials get the `USE_KHR_SPECULAR` define; the engine's own specular intensity (the same uniform, on materials made in code) keeps its old meaning.
+* `KHR_materials_sheen`, `KHR_materials_anisotropy`: a factor the file leaves out is the extension's default, 0, also when a texture is given (the texture multiplies the factor). The engine used to take 1 in that case. Exporters write the factor together with a texture, so few files see a difference.
+
+### Known limits
+
+* The textures of the sheen, iridescence, specular and anisotropy extensions are sampled with the first UV set as it is: the base colour texture's offset and tiling, and a `KHR_texture_transform` of their own, do not apply to them.
+* GPU culling (`gpuCull`) with two views that draw the same scene: the view that synced last owns the culling data. One view per scene works.
+* `Raycaster` tests a renderer that moves its vertices in the shader (graphic meshes, grass, water waves) against its geometry as it is on the CPU, as three.js and Babylon.js do. Use pixel picking for those.
+* KTX2 textures with Zstandard supercompression load where the browser decompresses `zstd` (`DecompressionStream`); elsewhere set `KTX2Loader.zstdDecoder`. Basis Universal textures do not need it.
 
 ## What is new
 

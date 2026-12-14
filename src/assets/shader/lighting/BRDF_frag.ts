@@ -4,6 +4,10 @@
 export let BRDF_frag: string = /*wgsl*/ `
   // Per-fragment multiplier from an optional specularTexture (KHR_materials_specular); 1 without one.
   var<private> specularWeightTex: f32 = 1.0;
+  // Reflectance at grazing angles. 1 for every material but one loaded with
+  // KHR_materials_specular (USE_KHR_SPECULAR), where it is the specular weight for
+  // dielectrics and 1 for metals.
+  var<private> specularF90: f32 = 1.0;
 
 #include "Clearcoat_frag"
     #include "EnvMap_frag"
@@ -99,13 +103,13 @@ export let BRDF_frag: string = /*wgsl*/ `
 
     fn FresnelSchlick( NoV:f32,  F0:vec3<f32>) -> vec3<f32>
     {
-        return F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
+        return F0 + (specularF90 - F0) * pow(1.0 - NoV, 5.0);
     }
 
     fn FresnelTerm( cosA:f32,  F0:vec3<f32>) -> vec3<f32>
     {
         let t = pow5( 1.0 - cosA );
-        return F0 + (1.0 - F0) * t;
+        return F0 + (specularF90 - F0) * t;
     }
 
     fn FresnelLerp( cosA:f32, F0:vec3<f32> , F90:vec3<f32>) -> vec3<f32>
@@ -190,12 +194,12 @@ export let BRDF_frag: string = /*wgsl*/ `
 
     fn computeFresnelSchlick( NoV:f32 , F0:vec3<f32>) -> vec3<f32>
     {
-        return F0 + (1.0 - F0) * pow(clamp(1.0 - NoV,0.0,1.0), 5.0);
+        return F0 + (specularF90 - F0) * pow(clamp(1.0 - NoV,0.0,1.0), 5.0);
     }
 
     fn computeFresnelSchlickRoughness(NoV:f32 , F0:vec3<f32>,  roughness:f32) -> vec3<f32>
     {
-        return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(clamp(1.0 - fragData.NoV,0.0,1.0), 5.0);
+        return F0 + (max(vec3(specularF90 - roughness), F0) - F0) * pow(clamp(1.0 - fragData.NoV,0.0,1.0), 5.0);
     }
 
     fn computeDistributionGGX( N:vec3<f32>,  H:vec3<f32>,  roughness:f32) -> f32
@@ -237,7 +241,8 @@ export let BRDF_frag: string = /*wgsl*/ `
     fn F_Function( HdotL:f32, F0:vec3f ) -> vec3f
   {
       var fresnel = exp2((-5.55473 * HdotL - 6.98316) * HdotL);
-      return mix(vec3f(fresnel),vec3f(1.0),F0);
+      // F0 + (F90 - F0) * fresnel; the same as mix(fresnel, 1, F0) when F90 is 1.
+      return F0 * (1.0 - fresnel) + vec3f(specularF90 * fresnel);
   }
 
   fn D_Function( NdotH:f32, roughness:f32) ->f32
@@ -466,7 +471,7 @@ export let BRDF_frag: string = /*wgsl*/ `
     fn F_indirect_Function( NdotV:f32, roughness:f32, F0:vec3f) -> vec3f
     {
         var fresnel = exp2((-5.55473 * NdotV - 6.98316) * NdotV);
-        return F0 + fresnel * saturate(1.0 - roughness - F0);
+        return F0 + fresnel * saturate(specularF90 - roughness - F0);
     }
 
 
@@ -519,7 +524,12 @@ export let BRDF_frag: string = /*wgsl*/ `
          var AB = LUT_Approx(roughness,NdotV);
         //  var AB = textureSampleLevel(brdflutMap, brdflutMapSampler, vec2f(NdotV, roughness), 0.0).rg;
          var indirectionSpecFactor = indirectionCube.rgb * (F_IndirectionLight * AB.r + AB.g) ;
-         let specStrength = clamp(materialUniform.specularColor.a * specularWeightTex, 0.0, 1.0);
+         #if USE_KHR_SPECULAR
+           // glTF specular is in F0 and F90 already, for dielectrics only.
+           let specStrength = 1.0;
+         #else
+           let specStrength = clamp(materialUniform.specularColor.a * specularWeightTex, 0.0, 1.0);
+         #endif
          return indirectionSpecFactor * occlusion * specStrength;
      }
      #endif

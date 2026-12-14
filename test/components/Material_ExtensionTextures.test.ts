@@ -46,15 +46,16 @@ await test('LitMaterial texture slots flip their defines, survive clone, and the
     const g = new LitMaterial();
     KHR_materials_sheen.apply({}, { extensions: { KHR_materials_sheen: {} }, sheenColorTextureResolved: tex, sheenRoughnessTextureResolved: tex }, g);
     expect(g.sheenColorMap === tex && g.sheenRoughnessMap === tex).tobe(true);
-    expect(g.sheenColor.r).tobe(1); expect(g.sheenRoughness).tobe(1);          // texture without factor → factor 1
+    expect(g.sheenColor.r).tobe(0); expect(g.sheenRoughness).tobe(0);          // texture without factor → the extension's default, 0
     KHR_materials_iridescence.apply({}, { extensions: { KHR_materials_iridescence: { iridescenceFactor: 1, iridescenceThicknessMinimum: 150, iridescenceThicknessMaximum: 600 } }, iridescenceTextureResolved: tex, iridescenceThicknessTextureResolved: tex }, g);
     expect(g.iridescenceMap === tex && g.iridescenceThicknessMap === tex).tobe(true);
     expect(g.iridescenceThicknessMinimum).tobe(150); expect(g.iridescenceThickness).tobe(600);
     KHR_materials_specular.apply({}, { extensions: { KHR_materials_specular: {} }, specularTextureResolved: tex, specularColorTextureResolved: tex }, g);
     expect(g.specularMap === tex && g.specularColorMap === tex).tobe(true);
+    expect(define(g, 'USE_KHR_SPECULAR')).tobe(true);
     KHR_materials_anisotropy.apply({}, { extensions: { KHR_materials_anisotropy: {} }, anisotropyTextureResolved: tex }, g);
     expect(g.anisotropyMap === tex).tobe(true);
-    expect(g.anisotropy).tobe(1);
+    expect(g.anisotropy).tobe(0);                                              // strength left out → 0, as the extension says
     const plain = new LitMaterial();
     KHR_materials_sheen.apply({}, { extensions: { KHR_materials_sheen: { sheenColorFactor: [1, 0, 0] } } }, plain);
     expect(define(plain, 'USE_SHEENMAP')).tobe(false);
@@ -218,6 +219,31 @@ await test('specularMap (strength) and specularColorMap (tint)', async () => {
         () => { mat.setUniformColor('specularColor', new Color(1, 1, 1, 1)); },
         () => { mat.setUniformColor('specularColor', new Color(1, 1, 1, 1)); mat.specularColorMap = rw; },
         () => { mat.specularColorMap = null; mat.setUniformFloat('ior', 1.5); });
+})
+
+await test('KHR_materials_specular weighs dielectrics under every light and leaves metals alone', async () => {
+    const shot = async (weight: number) => { mat.setUniformColor('specularColor', new Color(1, 1, 1, weight)); return halves(); };
+    const check = (label: string, a: { l: number[]; r: number[] }, b: { l: number[]; r: number[] }, same: boolean) => {
+        const msg = `${label}: ${fmt(a.l)}/${fmt(a.r)} vs ${fmt(b.l)}/${fmt(b.r)}`;
+        console.log('[ExtTex] ' + msg);
+        if (gpuErrors.length) throw new Error(`GPU errors (${gpuErrors.length}): ${gpuErrors[0]} — ` + msg);
+        const alike = close(a.l, b.l, 0.01) && close(a.r, b.r, 0.01);
+        if (alike !== same) throw new Error((same ? 'should look the same — ' : 'should differ — ') + msg);
+        expect(alike).tobe(same);
+    };
+    reset();
+    mat.roughness = 0.15;
+    // the extension's reading: a metal keeps its reflection at any weight, a dielectric loses it
+    mat.shader.setDefine('USE_KHR_SPECULAR', true);
+    mat.baseColor = new Color(0.8, 0.8, 0.8, 1); mat.metallic = 1;
+    check('glTF metal, weight 0 / 1', await shot(0), await shot(1), true);
+    mat.baseColor = new Color(0.2, 0.2, 0.2, 1); mat.metallic = 0; mat.setUniformFloat('ior', 3);
+    check('glTF dielectric, weight 0 / 1', await shot(0), await shot(1), false);
+    // the engine's own specular intensity still scales the environment's reflection of metals
+    mat.shader.setDefine('USE_KHR_SPECULAR', false);
+    mat.baseColor = new Color(0.8, 0.8, 0.8, 1); mat.metallic = 1; mat.setUniformFloat('ior', 1.5);
+    check('engine metal, intensity 0 / 1', await shot(0), await shot(1), false);
+    reset();
 })
 
 await test('anisotropyMap (strength in blue, direction in red/green)', async () => {

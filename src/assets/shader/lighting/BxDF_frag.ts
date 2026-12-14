@@ -81,7 +81,16 @@ export let BxDF_frag: string = /*wgsl*/ `
         // scales the IBL specular lobe in indirectionSpec_Function.
         specularWeightTex = textureSample(specularMap, baseMapSampler, ORI_VertexVarying.fragUV0.xy).a;
       #endif
-      let dielectricF0 = vec3<f32>(iorF0) * specularTint;
+      #if USE_KHR_SPECULAR
+        // KHR_materials_specular as the extension defines it: the weight (specularFactor
+        // times specularTexture alpha) scales the dielectric reflectance at every angle,
+        // F0 and F90, under every light; metals keep theirs.
+        let specularWeight = clamp(materialUniform.specularColor.a * specularWeightTex, 0.0, 1.0);
+        let dielectricF0 = min(vec3<f32>(iorF0) * specularTint, vec3<f32>(1.0)) * specularWeight;
+        specularF90 = mix(specularWeight, 1.0, fragData.Metallic);
+      #else
+        let dielectricF0 = vec3<f32>(iorF0) * specularTint;
+      #endif
       fragData.F0 = mix(dielectricF0, fragData.Albedo.rgb, fragData.Metallic);
       #if USE_IRIDESCENCE
         fragData.F0 = applyIridescenceF0(fragData.F0, fragData.NoV);

@@ -11,8 +11,9 @@ import { Color } from '../../../../math/Color';
 export class KHR_materials_specular {
     /**
      * `specularColorFactor` tints the dielectric F0 and `specularFactor`
-     * scales the specular layer. Both land in the PBR `specularColor`
-     * uniform (rgb = F0 modulator, a = specular strength). `specularTexture`
+     * weighs the dielectric reflectance, F0 and F90, under every light (the
+     * `USE_KHR_SPECULAR` define); metals are left alone. Both land in the PBR
+     * `specularColor` uniform (rgb = F0 tint, a = weight). `specularTexture`
      * (alpha) and `specularColorTexture` (rgb) multiply those per texel.
      */
     public static apply(gltf: any, dmaterial: any, tMaterial: any) {
@@ -23,6 +24,9 @@ export class KHR_materials_specular {
         dmaterial.specularColorFactor = c;
         dmaterial.specularFactor = f;
         (tMaterial as Material).setUniformColor(`specularColor`, new Color(c[0], c[1], c[2], f));
+        // The weight applies to dielectrics under every light, as the extension says, not
+        // to the environment's specular alone as the engine's own specular intensity does.
+        (tMaterial as Material).shader.setDefine('USE_KHR_SPECULAR', true);
         if (tMaterial instanceof LitMaterial) {
             if (dmaterial.specularTextureResolved) tMaterial.specularMap = dmaterial.specularTextureResolved;
             if (dmaterial.specularColorTextureResolved) tMaterial.specularColorMap = dmaterial.specularColorTextureResolved;

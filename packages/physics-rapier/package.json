@@ -1,6 +1,6 @@
 {
     "name": "@orillusion/physics-rapier",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "author": "Orillusion",
     "description": "Orillusion Physics Plugin, Powered by Rapier (Rust → WASM).",
     "main": "./dist/physics-rapier.umd.js",

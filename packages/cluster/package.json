@@ -31,6 +31,6 @@
         "meshoptimizer": "^1.3.0"
     },
     "peerDependencies": {
-        "@orillusion/core": ">=0.10.0"
+        "@orillusion/core": ">=1.0.0"
     }
 }
