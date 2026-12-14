@@ -8,6 +8,7 @@ import { Object3D } from "../../../core/entities/Object3D";
 import { GeometryBase } from "../../../core/geometry/GeometryBase";
 import { VertexAttributeName } from "../../../core/geometry/VertexAttributeName";
 import { BlendMode } from "../../../materials/BlendMode";
+import { GLTFParser } from "./GLTFParser";
 import { Color } from "../../../math/Color";
 import { RADIANS_TO_DEGREES } from "../../../math/MathUtil";
 import { Quaternion } from "../../../math/Quaternion";
@@ -667,12 +668,17 @@ export class GLTFSubParserConverter {
                     }
                 }
 
-                if (`alphaCutoff` in gltfMat && alphaCutoff > 0 && alphaCutoff < 1) {
-                    physicMaterial.setUniformFloat("alphaCutoff", alphaCutoff);
-                    physicMaterial.blendMode = BlendMode.NORMAL;
-                    physicMaterial.transparent = true;
-                    // physicMaterial.castShadow = false;
-                    // physicMaterial.depthWriteEnabled = false;
+                if (gltfMat.defines?.includes(GLTFParser.getAlphaMaskDefine())) {
+                    // alphaMode MASK: opaque, writing depth, with what is below the cutoff cut
+                    // away (three.js and Babylon.js load it the same way). It used to be blended in
+                    // the transparent queue, and the cut itself was never switched on.
+                    if (physicMaterial instanceof LitMaterial) {
+                        physicMaterial.alphaMode = 'MASK';
+                        physicMaterial.alphaCutoff = alphaCutoff;
+                    } else {
+                        physicMaterial.setUniformFloat('alphaCutoff', alphaCutoff);
+                        physicMaterial.shader.setDefine('USE_ALPHACUT', true);
+                    }
                 }
 
                 if (gltfMat.baseMapOffsetSize) {
@@ -743,9 +749,8 @@ export class GLTFSubParserConverter {
                     }
                     physicMaterial.shader.setDefine('USE_EMISSIVEMAP', true);
                     physicMaterial.setUniformColor("emissiveColor", new Color(emissiveFactor[0], emissiveFactor[1], emissiveFactor[2], emissiveFactor[3]));
-                    if (physicMaterial.blendMode != BlendMode.NONE) {
-                        physicMaterial.blendMode = BlendMode.ADD;
-                    }
+                    // A blended material that also glows stays blended (it was switched to
+                    // additive blending, which other viewers do not do).
                     let emissiveIntensity = mat.getUniformFloat('emissiveIntensity')
                     if (!emissiveIntensity || emissiveIntensity <= 0) {
                         mat.setUniformFloat('emissiveIntensity', 1.0);

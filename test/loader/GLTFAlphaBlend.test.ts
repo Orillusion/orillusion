@@ -2,9 +2,11 @@ import { test, expect, end } from '../util'
 import { BlendMode, Engine3D, LitMaterial, MeshRenderer, Object3D } from '@orillusion/core';
 import { buildGLB } from '@samples/utils/GLBBuilder';
 
-// A glTF material with alphaMode BLEND is loaded as three.js and Babylon.js load it: blended,
-// in the transparent queue, without writing depth, so a blended surface does not hide the
-// blended ones drawn after it. Opaque materials keep writing depth.
+// glTF alpha modes are loaded as three.js and Babylon.js load them:
+// - BLEND: blended, in the transparent queue, without writing depth, so a blended surface does
+//   not hide the blended ones drawn after it; one that glows stays blended (not additive).
+// - MASK: opaque, writing depth, what is below alphaCutoff cut away.
+// - OPAQUE: opaque, whatever the alpha of the base colour.
 
 const engine = await Engine3D.init();
 
@@ -57,12 +59,44 @@ await test('alphaMode BLEND: blended, transparent, no depth write', async () => 
     }
 })
 
-await test('opaque materials keep writing depth', async () => {
-    const [solid] = await load([{ name: 'solid', alphaMode: 'OPAQUE' }]);
-    if (!solid) throw new Error('a primitive came without its material');
-    expect(solid.transparent).tobe(false);
-    expect(solid.blendMode).tobe(BlendMode.NONE);
-    expect(solid.depthWriteEnabled).tobe(true);
+await test('a blended material that glows stays blended', async () => {
+    const [lamp] = await load([{ name: 'lamp', alphaMode: 'BLEND', emissiveFactor: [1, 0.5, 0], pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.5] } }]);
+    if (!lamp) throw new Error('a primitive came without its material');
+    expect(lamp.blendMode).tobe(BlendMode.NORMAL);
+    expect(lamp.depthWriteEnabled).tobe(false);
+})
+
+await test('alphaMode MASK: opaque, writing depth, cut at alphaCutoff', async () => {
+    const [leaf, plain] = await load([
+        { name: 'leaf', alphaMode: 'MASK', alphaCutoff: 0.3 },
+        { name: 'plain', alphaMode: 'MASK', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.8] } },
+    ]);
+    for (const m of [leaf, plain]) {
+        if (!m) throw new Error('a primitive came without its material');
+        expect(m.alphaMode).tobe('MASK');
+        expect(m.transparent).tobe(false);
+        expect(m.blendMode).tobe(BlendMode.NONE);
+        expect(m.depthWriteEnabled).tobe(true);
+        expect(m.shader.getDefaultColorShader().renderOrder < 3000).tobe(true);
+        expect(!!m.shader.getDefaultColorShader().defineValue['USE_ALPHACUT']).tobe(true);
+    }
+    expect(leaf.alphaCutoff).toSubequal(0.3, 1e-6);
+    expect(plain.alphaCutoff).toSubequal(0.5, 1e-6);
+})
+
+await test('alphaMode OPAQUE stays opaque, also with a base colour alpha below 1', async () => {
+    const [solid, faded, unsaid] = await load([
+        { name: 'solid', alphaMode: 'OPAQUE' },
+        { name: 'faded', alphaMode: 'OPAQUE', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.4] } },
+        { name: 'unsaid', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.4] } },
+    ]);
+    for (const m of [solid, faded, unsaid]) {
+        if (!m) throw new Error('a primitive came without its material');
+        expect(m.transparent).tobe(false);
+        expect(m.blendMode).tobe(BlendMode.NONE);
+        expect(m.depthWriteEnabled).tobe(true);
+        expect(m.shader.getDefaultColorShader().renderOrder < 3000).tobe(true);
+    }
 })
 
 engine.dispose();

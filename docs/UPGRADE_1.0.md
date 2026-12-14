@@ -29,9 +29,15 @@ Applications that load the single-file builds (`dist/orillusion.es.js`, `dist/or
 
 The environment cube map is bound once, as `envMap` / `envMapSampler`. The second binding, `prefilterMap`, always held the same texture and is gone; sample `envMap` instead.
 
-### Blended glTF materials and the order of transparent renderers
+### glTF alpha modes and the order of transparent renderers
 
 glTF materials with `alphaMode: BLEND` no longer write depth, as in three.js and Babylon.js: a blended surface no longer hides another blended surface behind it (glass behind glass, hair cards, leaves). They are set up with `LitMaterial.alphaMode = 'BLEND'`, the same as a material made in code.
+
+The other alpha modes follow the file the same way:
+
+* `MASK` is opaque and writes depth; what is below `alphaCutoff` (0.5 when the file gives none) is cut away (`LitMaterial.alphaMode = 'MASK'`). It used to be blended, without the cut.
+* `OPAQUE` is opaque even when the base colour's alpha is below 1; such materials used to be blended. To see through one, set `material.alphaMode = 'BLEND'` after loading.
+* A blended material with an emissive colour is blended normally; it used to be added onto what is behind it, which made it brighter.
 
 Blended renderers of equal `renderOrder` are now drawn from far to near, measured from the view's camera at the centre of their bound, and sorted again every frame. A renderer that has to keep its place among equal orders (stacked sprites drawn in the order they were added, for example) sets
 

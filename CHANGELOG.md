@@ -95,6 +95,9 @@
 * **post:** removed the legacy `SSGIPost`, which produced no picture; use `SSGIPost2`
 * **post:** removed the empty, never-built `@orillusion/post` package (`packages/post`); post effects live in `@orillusion/core`
 * **gltf:** a material with `alphaMode: BLEND` is loaded as three.js and Babylon.js load it: `LitMaterial.alphaMode = 'BLEND'`, blended in the transparent queue without writing depth (it wrote depth, so a blended surface hid the blended ones drawn after it, such as glass behind glass)
+* **gltf:** `alphaMode: MASK` is loaded as an opaque material with its alpha cut at `alphaCutoff` (`LitMaterial.alphaMode = 'MASK'`), as three.js and Babylon.js load it; it was blended in the transparent queue, and the cut was never switched on
+* **gltf:** an `OPAQUE` material stays opaque when the alpha of its base colour is below 1, as glTF 2.0 says; it was turned into a blended one
+* **gltf:** a blended material with an emissive colour stays blended; it was switched to additive blending
 * **render:** blended renderers of equal `renderOrder` are drawn from far to near (the centre of their bound, from the view's camera), sorted again every frame; `renderer.needSortOnCameraZ = false` keeps a renderer to its order. They used to be drawn in the order they were added unless `needSortOnCameraZ` was set
 
 

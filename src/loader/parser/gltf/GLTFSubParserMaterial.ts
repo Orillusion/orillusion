@@ -182,10 +182,8 @@ export class GLTFSubParserMaterial {
             if (tex) (dmaterial as any).thicknessTextureResolved = tex;
         }
 
-        if (dmaterial.baseColorFactor && dmaterial.baseColorFactor[3] < 1.0) {
-            alphaMode = alphaMode === 'MASK' ? 'MASK' : 'BLEND';
-        }
-
+        // The alpha mode is the file's: an OPAQUE material is drawn opaque whatever the alpha
+        // of its base colour (glTF 2.0, three.js, Babylon.js). It used to be turned into BLEND.
         if (alphaMode && alphaMode !== 'OPAQUE') {
             if (alphaMode === 'MASK') {
                 dmaterial.defines.push(GLTFParser.getAlphaMaskDefine());
