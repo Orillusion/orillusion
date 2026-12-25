@@ -192,9 +192,25 @@ export class GLTFSubParser {
                     } else {
                         textureInfo.dtexture = preloaded;
                     }
-                } else if (image.bufferView) {
+                } else if (image.bufferView != null) {
                     const name = image?.name;
                     let bitmapTexture: BitmapTexture2D = this.gltf.resources[name];
+                    // GLBParser preloads embedded images as linear
+                    // `rgba8unorm`. A color role (baseColor / emissive)
+                    // needs `rgba8unorm-srgb`, and the format is fixed at
+                    // load time, so decode the bytes again as sRGB and keep
+                    // that copy apart from the linear one.
+                    if (colorSpace === 'srgb' && bitmapTexture && bitmapTexture.format !== 'rgba8unorm-srgb') {
+                        const srgbName = name + '#srgb';
+                        bitmapTexture = this.gltf.resources[srgbName];
+                        if (!bitmapTexture) {
+                            let buffer = this.parseBufferView(image.bufferView);
+                            bitmapTexture = new BitmapTexture2D(true, this.ctx, 'srgb');
+                            await bitmapTexture.loadFromBlob(new Blob([buffer], { type: image.mimeType }));
+                            bitmapTexture.name = name;
+                            this.gltf.resources[srgbName] = bitmapTexture;
+                        }
+                    }
                     if (!bitmapTexture) {
                         let buffer = this.parseBufferView(image.bufferView);
                         bitmapTexture = new BitmapTexture2D(true, this.ctx, colorSpace);
