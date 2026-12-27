@@ -193,6 +193,21 @@ export async function encodeHalfPNG(size: number, left: string, right: string): 
  * prove the glTF loader resolves and binds those textures.
  */
 export function buildExtensionTexturesGLB(png: ArrayBuffer, size = 2): Blob {
+    const tex = { index: 0 };
+    return buildTexturedQuadGLB(png, {
+        name: 'AllExtensionTextures',
+        pbrMetallicRoughness: { baseColorFactor: [0.6, 0.6, 0.6, 1], metallicFactor: 0, roughnessFactor: 0.5 },
+        extensions: {
+            KHR_materials_sheen: { sheenColorFactor: [1, 1, 1], sheenRoughnessFactor: 0.6, sheenColorTexture: tex, sheenRoughnessTexture: tex },
+            KHR_materials_iridescence: { iridescenceFactor: 1, iridescenceThicknessMinimum: 200, iridescenceThicknessMaximum: 600, iridescenceTexture: tex, iridescenceThicknessTexture: tex },
+            KHR_materials_specular: { specularFactor: 1, specularColorFactor: [1, 1, 1], specularTexture: tex, specularColorTexture: tex },
+            KHR_materials_anisotropy: { anisotropyStrength: 1, anisotropyRotation: 0, anisotropyTexture: tex },
+        },
+    }, size);
+}
+
+/** A textured quad with one embedded PNG at texture index zero. */
+export function buildTexturedQuadGLB(png: ArrayBuffer, material: any, size = 2): Blob {
     const w = new BinWriter();
     const h = size / 2;
     const vPos = w.add(new Float32Array([-h, -h, 0, h, -h, 0, h, h, 0, -h, h, 0]));
@@ -200,24 +215,14 @@ export function buildExtensionTexturesGLB(png: ArrayBuffer, size = 2): Blob {
     const vUv = w.add(new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]));
     const vIdx = w.add(new Uint16Array([0, 1, 2, 0, 2, 3]));
     const vImg = w.add(new Uint8Array(png));
-    const tex = { index: 0 };
     const json = {
         asset: { version: '2.0', generator: 'orillusion-samples GLBBuilder' },
-        extensionsUsed: ['KHR_materials_sheen', 'KHR_materials_iridescence', 'KHR_materials_specular', 'KHR_materials_anisotropy'],
+        extensionsUsed: material.extensions ? Object.keys(material.extensions) : undefined,
         scene: 0,
         scenes: [{ nodes: [0] }],
         nodes: [{ name: 'ExtensionQuad', mesh: 0 }],
         meshes: [{ name: 'Quad', primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
-        materials: [{
-            name: 'AllExtensionTextures',
-            pbrMetallicRoughness: { baseColorFactor: [0.6, 0.6, 0.6, 1], metallicFactor: 0, roughnessFactor: 0.5 },
-            extensions: {
-                KHR_materials_sheen: { sheenColorFactor: [1, 1, 1], sheenRoughnessFactor: 0.6, sheenColorTexture: tex, sheenRoughnessTexture: tex },
-                KHR_materials_iridescence: { iridescenceFactor: 1, iridescenceThicknessMinimum: 200, iridescenceThicknessMaximum: 600, iridescenceTexture: tex, iridescenceThicknessTexture: tex },
-                KHR_materials_specular: { specularFactor: 1, specularColorFactor: [1, 1, 1], specularTexture: tex, specularColorTexture: tex },
-                KHR_materials_anisotropy: { anisotropyStrength: 1, anisotropyRotation: 0, anisotropyTexture: tex },
-            },
-        }],
+        materials: [material],
         textures: [{ source: 0, sampler: 0 }],
         samplers: [{ magFilter: 9729, minFilter: 9729, wrapS: 33071, wrapT: 33071 }],
         images: [{ mimeType: 'image/png', bufferView: vImg }],

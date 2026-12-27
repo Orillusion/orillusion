@@ -36,7 +36,11 @@ export let BxDF_frag: string = /*wgsl*/ `
   fn initFragData() {
       // fragData.Albedo = vec4f(gammaToLiner(ORI_ShadingInput.BaseColor.rgb),ORI_ShadingInput.BaseColor.w) ;
       fragData.Albedo = vec4f((ORI_ShadingInput.BaseColor.rgb),ORI_ShadingInput.BaseColor.w) ;
-      fragData.Ao = clamp( pow(ORI_ShadingInput.AmbientOcclusion,materialUniform.ao) , 0.0 , 1.0 ) ; 
+      #if USE_GLTF_AO
+          fragData.Ao = mix(1.0, ORI_ShadingInput.AmbientOcclusion, materialUniform.ao);
+      #else
+          fragData.Ao = clamp(pow(ORI_ShadingInput.AmbientOcclusion, materialUniform.ao), 0.0, 1.0);
+      #endif
       fragData.Roughness = clamp((ORI_ShadingInput.Roughness),0.0001,1.0) * 1.85 ; 
       fragData.Metallic = ORI_ShadingInput.Metallic ; 
       fragData.Emissive = gammaToLiner(ORI_ShadingInput.EmissiveColor.rgb) * materialUniform.emissiveIntensity ; 
