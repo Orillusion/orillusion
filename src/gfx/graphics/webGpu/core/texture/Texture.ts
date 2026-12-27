@@ -471,11 +471,10 @@ export class Texture implements GPUSamplerDescriptor {
     }
 
     /**
-     * get mipmap
+     * A single mip level can still use linear filtering.
      */
     public set useMipmap(value: boolean) {
         if (value) {
-            this.samplerBindingLayout.type = 'filtering';
             if (this._useMipmap == false && this._sourceImageData) {
                 this._useMipmap = true;
                 this.updateTextureDescription();
@@ -486,7 +485,6 @@ export class Texture implements GPUSamplerDescriptor {
                 }
             }
         } else {
-            this.samplerBindingLayout.type = 'non-filtering';
             if (this._useMipmap == true && this._sourceImageData) {
                 this._useMipmap = false;
                 this.updateTextureDescription();

@@ -1,9 +1,22 @@
 import { test, expect, end } from '../util'
-import { Color, Engine3D, Float16ArrayTexture, Float32ArrayTexture, SolidColorSky } from '@orillusion/core';
+import { BitmapTexture2D, Color, Engine3D, Float16ArrayTexture, Float32ArrayTexture, SolidColorSky } from '@orillusion/core';
 
 const engine = await Engine3D.init();
 engine.frameRate = 10;
     
+await test('BitmapTexture2D without mipmaps binds its linear sampler', async () => {
+    const texture = new BitmapTexture2D(false, engine.context3D, 'srgb');
+    const device = engine.context3D.device;
+    device.pushErrorScope('validation');
+    const layout = device.createBindGroupLayout({
+        entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: texture.samplerBindingLayout }]
+    });
+    device.createBindGroup({ layout, entries: [{ binding: 0, resource: texture.gpuSampler }] });
+    const error = await device.popErrorScope();
+    texture.destroy();
+    if (error) throw new Error(error.message);
+})
+
 await test('textue2D create Uint8Texture', async () => {
     let texture2D = engine.res.createTexture(32, 64, 255, 255, 0, 255, 'uint8Texture')
     let success = (texture2D.gpuSampler && texture2D.getGPUTexture() && texture2D.getGPUView()) ? true : false;
