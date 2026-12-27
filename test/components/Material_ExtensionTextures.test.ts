@@ -3,7 +3,7 @@ import {
     CameraUtil, Color, DirectLight, Engine3D, Float16ArrayTexture, KHR_materials_anisotropy, KHR_materials_iridescence, KHR_materials_sheen,
     KHR_materials_specular, LDRTextureCube, LitMaterial, MeshRenderer, Object3D, PlaneGeometry, Scene3D, SkyRenderer, Time, Uint8ArrayTexture, Vector3, View3D,
 } from '@orillusion/core';
-import { buildExtensionTexturesGLB, encodeHalfPNG } from '@samples/utils/GLBBuilder';
+import { buildExtensionTexturesGLB, buildTexturedQuadGLB, encodeHalfPNG } from '@samples/utils/GLBBuilder';
 
 const engine = await Engine3D.init({ canvasConfig: { devicePixelRatio: 1 } });
 engine.setting.render.tonemap.mode = 'None';
@@ -166,6 +166,43 @@ function reset() {
     mat.sheenColorMap = null; mat.sheenRoughnessMap = null; mat.iridescenceMap = null; mat.iridescenceThicknessMap = null;
     mat.specularMap = null; mat.specularColorMap = null; mat.anisotropyMap = null;
 }
+
+await test('glTF occlusion uses red for separate and packed textures and respects strength', async () => {
+    await waitUntil(() => tonemapPost()?.renderTexture, 15000);
+    // Only red varies. Green and blue must not influence occlusion.
+    const png = await encodeHalfPNG(32, '#00ff00', '#ffff00');
+    async function render(packed: boolean, strength?: number) {
+        const blob = buildTexturedQuadGLB(png, {
+            pbrMetallicRoughness: {
+                metallicFactor: 0, roughnessFactor: 0.5,
+                metallicRoughnessTexture: packed ? { index: 0 } : undefined,
+            },
+            occlusionTexture: { index: 0, strength },
+        });
+        const url = URL.createObjectURL(blob);
+        try {
+            const root = await engine.res.loadGltf(url);
+            mr.material = root.getComponentsInChild(MeshRenderer)[0].material;
+            return await halves();
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+    }
+    try {
+        for (const packed of [false, true]) {
+            const off = await render(packed, 0);
+            const full = await render(packed);
+            const half = await render(packed, 0.5);
+            const d = [off.l[0] - full.l[0], off.r[0] - full.r[0]];
+            expect(Math.max(...d) > 0.02 && Math.abs(Math.min(...d)) < 0.01).tobe(true);
+            for (const side of ['l', 'r'] as const) {
+                expect(half[side][0]).toSubequal((off[side][0] + full[side][0]) / 2, 0.01);
+            }
+        }
+    } finally {
+        mr.material = mat;
+    }
+})
 
 await test('sheenColorMap and sheenRoughnessMap', async () => {
     await waitUntil(() => tonemapPost()?.renderTexture, 15000);

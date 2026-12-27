@@ -35,6 +35,10 @@ export class GLTFMaterial {
     normalTexture: Texture;
     /** Ambient occlusion texture. */
     occlusionTexture: Texture;
+    /** Linear occlusion strength, defaulting to full occlusion. */
+    occlusionStrength?: number;
+    /** Texture coordinate set used by the occlusion texture. */
+    occlusionTexCoord?: number;
     /** Emissive texture. */
     emissiveTexture: Texture;
     /** Raw glTF material extensions dictionary. */

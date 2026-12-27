@@ -154,10 +154,17 @@ export let PBRLItShader: string = /*wgsl*/ `
    
         var aoChannel:f32 = 1.0 ;
         #if USE_AOTEX
-            let aoMapOffsetSize = materialUniform.aoMapOffsetSize;
-            var aoMapOffsetSizeUV = transformUV(ORI_VertexVarying.fragUV0,aoMapOffsetSize); 
-            var aoMap = textureSample(aoMap, aoMapSampler, ORI_VertexVarying.fragUV0 );
-            aoChannel = aoMap.g ;
+            #if USE_GLTF_AO
+                #if USE_AO_UV1
+                    let aoUV = ORI_VertexVarying.fragUV1;
+                #else
+                    let aoUV = ORI_VertexVarying.fragUV0;
+                #endif
+                let uvAO = transformUV(aoUV, materialUniform.aoMapOffsetSize);
+                aoChannel = textureSample(aoMap, aoMapSampler, uvAO).r;
+            #else
+                aoChannel = textureSample(aoMap, aoMapSampler, ORI_VertexVarying.fragUV0).g;
+            #endif
         #else
             #if USE_AO_A
                 aoChannel = maskTex.a ;

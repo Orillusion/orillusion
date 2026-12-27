@@ -207,6 +207,13 @@ export class GLTFSubParserMaterial {
             const texture = await this.parseTexture(occlusionTexture.index);
             if (texture) {
                 dmaterial.occlusionTexture = texture;
+                dmaterial.occlusionStrength = occlusionTexture.strength ?? 1;
+                const transform = occlusionTexture.extensions?.KHR_texture_transform;
+                dmaterial.occlusionTexCoord = transform?.texCoord ?? occlusionTexture.texCoord ?? 0;
+                if (transform) {
+                    const { offset = [0, 0], scale = [1, 1] } = transform;
+                    dmaterial.aoMapOffsetSize = new Vector4(offset[0], offset[1], scale[0], scale[1]);
+                }
             }
         }
 

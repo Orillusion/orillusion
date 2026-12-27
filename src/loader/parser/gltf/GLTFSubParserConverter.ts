@@ -676,7 +676,7 @@ export class GLTFSubParserConverter {
                 physicMaterial.setUniformColor("baseColor", new Color(baseColorFactor[0], baseColorFactor[1], baseColorFactor[2], baseColorFactor[3]));
                 physicMaterial.setUniformFloat("roughness", roughnessFactor);
                 physicMaterial.setUniformFloat("metallic", metallicFactor);
-                physicMaterial.setUniformFloat("ao", 1);
+                physicMaterial.setUniformFloat("ao", gltfMat.occlusionStrength ?? 1);
                 physicMaterial.doubleSide = doubleSided;
 
                 if (baseColorTexture) {
@@ -705,9 +705,19 @@ export class GLTFSubParserConverter {
                     physicMaterial.setTexture("maskMap", metallicRoughnessTexture);
                 }
 
-                if (occlusionTexture && (metallicRoughnessTexture != occlusionTexture)) {
-                    // physicMaterial.setTexture("aoMap", occlusionTexture);
-                    // physicMaterial.shader.getDefaultColorShader().setDefine(`USE_AOTEX`, true);
+                if (occlusionTexture) {
+                    physicMaterial.shader.setDefine("USE_GLTF_AO", true);
+                    // Reuse the mask sample only if both slots use the same UVs.
+                    if (occlusionTexture === metallicRoughnessTexture && !gltfMat.occlusionTexCoord &&
+                        !gltfMat.aoMapOffsetSize && !gltfMat.roughnessMapOffsetSize) {
+                        physicMaterial.shader.setDefine("USE_AO_R", true);
+                    } else {
+                        physicMaterial.setTexture("aoMap", occlusionTexture);
+                        physicMaterial.shader.setDefine("USE_AOTEX", true);
+                        if (gltfMat.occlusionTexCoord === 1) {
+                            physicMaterial.shader.setDefine("USE_AO_UV1", true);
+                        }
+                    }
                 }
 
                 if (emissiveTexture) {
